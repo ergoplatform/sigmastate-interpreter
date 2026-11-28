@@ -241,10 +241,11 @@ trait JsonCodecs {
     }: _*)
   })
 
-  implicit val contextExtensionDecoder: Decoder[ContextExtension] = Decoder.instance({ cursor =>
+  implicit val contextExtensionDecoder: Decoder[ContextExtension] = Decoder.instance({ implicit cursor: ACursor =>
     for {
       values <- cursor.as[Map[Byte, EvaluatedValue[SType]]]
-    } yield ContextExtension(SigmaMap(values))
+      sigmaMap <- fromThrows(SigmaMap(values))
+    } yield ContextExtension(sigmaMap)
   })
 
   implicit val proverResultEncoder: Encoder[ProverResult] = Encoder.instance({ v =>

@@ -140,6 +140,23 @@ class JsonSerializationSpec extends SerializationSpecification with JsonCodecs {
     decoded.values.iterator.toList.map(_._1) shouldBe Seq[Byte](10, 20, 50, 40, 30)
   }
 
+  property("ContextExtension JSON decode rejects negative variable keys as DecodingFailure") {
+    for (negKey <- Seq("-1", "-128")) {
+      io.circe.parser.decode[ContextExtension](s"""{"$negKey":"0402"}""") match {
+        case Left(df: DecodingFailure) =>
+          df.message should include(s"Negative key $negKey")
+        case other =>
+          fail(s"Expected DecodingFailure for negative key $negKey, got $other")
+      }
+    }
+    io.circe.parser.decode[ProverResult]("""{"proofBytes":"","extension":{"-1":"0402"}}""") match {
+      case Left(df: DecodingFailure) =>
+        df.message should include("Negative key -1")
+      case other =>
+        fail(s"Expected DecodingFailure for ProverResult with negative extension key, got $other")
+    }
+  }
+
   property("AdditionalRegisters should be encoded into JSON and decoded back correctly") {
     forAll(additionalRegistersGen, MinSuccessful(500)) { regs =>
       jsonRoundTrip(regs)(registersEncoder, registersDecoder)
