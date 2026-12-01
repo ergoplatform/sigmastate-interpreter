@@ -374,4 +374,89 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
     ex.getMessage shouldBe "simulated verifier failure"
     runtime.calls shouldBe 1
   }
+
+  test("Generation 1 empty baseline snapshot returns false at G=1 and soft-fork-accepts/fails-closed at G=2") {
+    val pid = digest(1)
+    val emptyGen1 = right(snapshot(
+      ChainDomainId,
+      starkGeneration = 1,
+      maxSupportedStarkGeneration = 1,
+      transitionId = TransitionId,
+      validationPurpose = HistoricalBlockValidation,
+      dispatchJit = 100,
+      entries = Vector.empty))
+    // At G=1 (opcode activated, no profiles yet), verifyStark charges dispatchJit and returns false.
+    val resGen1 = runV4(callNode(profile = ByteArrayConstant(pid)).toSigmaProp, emptyGen1)
+    resGen1.value shouldBe TrivialProp.FalseProp
+
+    // At G=2 > Gmax=1 (stale Part I shell binary holding empty Gen 1 Tmax):
+    // HistoricalBlockValidation soft-fork-accepts; Admission/Candidate/Prover fail closed.
+    val staleHist = right(snapshot(
+      ChainDomainId,
+      starkGeneration = 2,
+      maxSupportedStarkGeneration = 1,
+      transitionId = TransitionId,
+      validationPurpose = HistoricalBlockValidation,
+      dispatchJit = 100,
+      entries = Vector.empty))
+    runV4(callNode(profile = ByteArrayConstant(pid)).toSigmaProp, staleHist).value shouldBe TrivialProp.TrueProp
+
+    Seq(AdmissionValidation, CandidateConstruction, ProverReduction).foreach { purpose =>
+      val staleNonHist = right(snapshot(
+        ChainDomainId,
+        starkGeneration = 2,
+        maxSupportedStarkGeneration = 1,
+        transitionId = TransitionId,
+        validationPurpose = purpose,
+        dispatchJit = 100,
+        entries = Vector.empty))
+      val ex = the[StarkUnsupportedFutureGenerationException] thrownBy
+        runV4(callNode(profile = ByteArrayConstant(pid)).toSigmaProp, staleNonHist)
+      ex.starkGeneration shouldBe 2
+      ex.maxSupportedGeneration shouldBe 1
+    }
+  }
+
+  test("direct CErgoTreeEvaluator.eval enforces v4+ version gate and non-historical future-generation fail-closed guard") {
+    val pid = digest(1)
+    val runtime = new RecordingRuntime(pid, result = true)
+    val node = executableNode(pid).toSigmaProp
+    val v4 = v4Tree(node)
+    val box = createBox(1000000L, v4)
+
+    // 1. Direct evaluator entry on v3 VersionContext must fail closed with StarkOpcodeErgoTreeVersionException.
+    val v3Ctx = ErgoLikeContextTesting.dummy(box, activatedVersion = 4)
+      .withErgoTreeVersion(3.toByte)
+      .withStarkVerificationCapability(activeSnapshot(runtime))
+    VersionContext.withVersions(4, 3) {
+      val ex = the[sigma.exceptions.StarkOpcodeErgoTreeVersionException] thrownBy
+        sigmastate.interpreter.CErgoTreeEvaluator.eval(
+          v3Ctx,
+          ErgoTree.EmptyConstants,
+          node,
+          sigmastate.interpreter.CErgoTreeEvaluator.DefaultEvalSettings)
+      ex.actualVersion shouldBe 3
+      ex.requiredVersion shouldBe 4
+    }
+    runtime.calls shouldBe 0
+
+    // 2. Direct evaluator entry with future-generation non-Historical snapshot must fail closed before evaluating children.
+    Seq(AdmissionValidation, CandidateConstruction, ProverReduction).foreach { purpose =>
+      val staleSnap = activeSnapshot(runtime, purpose = purpose, starkGen = 3, maxSupportedGen = 2)
+      val ctx = ErgoLikeContextTesting.dummy(box, activatedVersion = 4)
+        .withErgoTreeVersion(4.toByte)
+        .withStarkVerificationCapability(staleSnap)
+      VersionContext.withVersions(4, 4) {
+        val ex = the[StarkUnsupportedFutureGenerationException] thrownBy
+          sigmastate.interpreter.CErgoTreeEvaluator.eval(
+            ctx,
+            ErgoTree.EmptyConstants,
+            callNode(profile = inaccessibleBytes).toSigmaProp,
+            sigmastate.interpreter.CErgoTreeEvaluator.DefaultEvalSettings)
+        ex.starkGeneration shouldBe 3
+        ex.maxSupportedGeneration shouldBe 2
+      }
+    }
+    runtime.calls shouldBe 0
+  }
 }

@@ -6,12 +6,24 @@
 package sigma.ast
 
 import scorex.crypto.hash.Blake2b256
-import sigma.Coll
+import sigma.{Coll, VersionContext}
 import sigma.ast.SCollection.SByteArray
 import sigma.eval.ErgoTreeEvaluator
 import sigma.eval.ErgoTreeEvaluator.DataEnv
-import sigma.eval.StarkVerificationCapability.{ActiveLifecycle, QuarantinedLifecycle, Snapshot, Unavailable}
-import sigma.exceptions.{OpcodeUnavailableException, StarkProfileQuarantinedException, StarkProfileRuntimeException}
+import sigma.eval.StarkVerificationCapability.{
+  ActiveLifecycle,
+  HistoricalBlockValidation,
+  QuarantinedLifecycle,
+  Snapshot,
+  Unavailable
+}
+import sigma.exceptions.{
+  OpcodeUnavailableException,
+  StarkOpcodeErgoTreeVersionException,
+  StarkProfileQuarantinedException,
+  StarkProfileRuntimeException,
+  StarkUnsupportedFutureGenerationException
+}
 import sigma.serialization.OpCodes
 import sigma.serialization.ValueCodes.OpCode
 import sigma.stark.ErgoStarkStatement
@@ -39,10 +51,19 @@ case class VerifyStark(
   override def opType: SFunc = VerifyStark.OpType
 
   protected final override def eval(env: DataEnv)(implicit E: ErgoTreeEvaluator): Any = {
-    // Opcode availability is first enforced by the whole-input preflight.
-    // This evaluator guard is defense in depth and deliberately precedes every
-    // child so no direct evaluator entry can make unavailable code true under
-    // negation.
+    // Version, availability, and future-generation policies are first enforced
+    // by Interpreter's whole-input preflight. These evaluator guards are defense
+    // in depth for direct ErgoTreeEvaluator callers and deliberately precede
+    // every child so no direct entry can execute v0-v3, unavailable, or
+    // unsupported future-generation calls.
+    if (!VersionContext.current.isV4OrLaterErgoTreeVersion) {
+      val actualVersion = VersionContext.current.ergoTreeVersion.toInt
+      throw new StarkOpcodeErgoTreeVersionException(
+        actualVersion,
+        VersionContext.StarkVerificationVersion.toInt,
+        s"VerifyStark requires ErgoTree version ${VersionContext.StarkVerificationVersion} or higher; got $actualVersion")
+    }
+
     E.starkVerificationCapability match {
       case Unavailable =>
         throw new OpcodeUnavailableException(
@@ -50,6 +71,14 @@ case class VerifyStark(
           "Opcode 0xB9 is unavailable before network activation")
 
       case snapshot: Snapshot =>
+        if (snapshot.isFutureGeneration && snapshot.validationPurpose != HistoricalBlockValidation) {
+          throw new StarkUnsupportedFutureGenerationException(
+            snapshot.starkGeneration,
+            snapshot.maxSupportedStarkGeneration,
+            s"STARK generation ${snapshot.starkGeneration} exceeds supported maximum " +
+              s"${snapshot.maxSupportedStarkGeneration} for ${snapshot.validationPurpose}")
+        }
+
         // Normal invocation order: evaluate profileId ONLY before dispatch and
         // lifecycle lookup.
         val evaluatedProfileId = profileId.evalTo[Coll[Byte]](env)

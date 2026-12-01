@@ -6,6 +6,7 @@ import org.scalatest.propspec.AnyPropSpec
 import sigma.VersionContext
 import sigma.ast.SCollection.SByteArray
 import sigma.ast._
+import sigma.exceptions.ConstraintFailed
 import sigma.validation.ValidationException
 
 class VerifyStarkSerializerSpec extends AnyPropSpec with Matchers {
@@ -100,6 +101,47 @@ class VerifyStarkSerializerSpec extends AnyPropSpec with Matchers {
         val Left(UnparsedErgoTree(_, ve)) = decoded.root
         ve.rule shouldBe CheckValidOpCode
         ve.args shouldBe Seq(OpCodes.VerifyStarkCode)
+      }
+    }
+  }
+
+  property("v4 VerifyStark ErgoTree deserializes under default VersionContext(1, 1) for UTXO state loads") {
+    val v4Tree = ErgoTree.fromProposition(
+      ErgoTree.defaultHeaderWithVersion(VersionContext.StarkVerificationVersion),
+      verifyStark.toSigmaProp)
+    val encoded = ErgoTreeSerializer.DefaultSerializer.serializeErgoTree(v4Tree)
+
+    // UtxoStateReader / DigestState load serialized boxes under default VersionContext(1, 1).
+    VersionContext.withVersions(1, 1) {
+      val decoded = ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(encoded)
+      decoded.isRightParsed shouldBe true
+      decoded shouldBe v4Tree
+    }
+  }
+
+  property("ill-typed 0xB9 operands in a v4 ErgoTree fail deserialization with ConstraintFailed (non-soft-forkable)") {
+    val wBody = SigmaSerializer.startWriter()
+    wBody.put(OpCodes.BoolToSigmaPropCode)
+    wBody.put(OpCodes.VerifyStarkCode)
+    // Four IntConstants instead of (Coll[Coll[Byte]], Coll[Byte], Coll[Byte], Coll[Byte]).
+    var i = 0
+    while (i < 4) {
+      ValueSerializer.serialize(IntConstant(i), wBody)
+      i += 1
+    }
+    val propBytes = wBody.toBytes
+
+    val header = (ErgoTree.SizeFlag | VersionContext.StarkVerificationVersion).toByte
+    val w = SigmaSerializer.startWriter()
+    w.put(header)
+    w.putUInt(propBytes.length.toLong)
+    w.putBytes(propBytes)
+    val encoded = w.toBytes
+
+    Seq((4.toByte, 4.toByte), (1.toByte, 1.toByte)).foreach { case (act, tree) =>
+      VersionContext.withVersions(act, tree) {
+        an[ConstraintFailed] should be thrownBy
+          ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(encoded)
       }
     }
   }
