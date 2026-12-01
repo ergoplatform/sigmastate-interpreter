@@ -78,11 +78,24 @@ object PowHitCostKind extends CostKind {
     * constant 8 KiB `M` payload hashed on each of the `k + 1` iterations.
     */
   def costForAutolykos2(k: Int, msgLength: Int, nonceLength: Int, hLength: Int): JitCost = {
+    require(k >= 0, s"Negative k: $k")
+    require(msgLength >= 0, s"Negative msgLength: $msgLength")
+    require(nonceLength >= 0, s"Negative nonceLength: $nonceLength")
+    require(hLength >= 0, s"Negative hLength: $hLength")
     val chunkSize = CalcBlake2b256.costKind.chunkSize
     val perChunkCost = CalcBlake2b256.costKind.perChunkCost
     val baseCost = 500
-    val payloadLength = msgLength + nonceLength + hLength + Autolykos2PowValidation.M.length
-    JitCost(baseCost + (k + 1) * (payloadLength / chunkSize + 1) * perChunkCost.value)
+    val payloadLength = java7.compat.Math.addExact(
+      java7.compat.Math.addExact(
+        java7.compat.Math.addExact(msgLength, nonceLength),
+        hLength),
+      Autolykos2PowValidation.M.length)
+    val rounds = java7.compat.Math.addExact(k, 1)
+    val chunks = payloadLength / chunkSize + 1
+    val hashingCost = java7.compat.Math.multiplyExact(
+      java7.compat.Math.multiplyExact(rounds, chunks),
+      perChunkCost.value)
+    JitCost(java7.compat.Math.addExact(baseCost, hashingCost))
   }
 
   /** Cost of Autolykos 2 header proof-of-work validation.

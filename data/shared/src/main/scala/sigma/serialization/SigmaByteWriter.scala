@@ -50,7 +50,8 @@ class SigmaByteWriter(
     * the limit.
     */
   @inline private def checkLimitBeforeWrite(nBytes: Int): Unit = {
-    if (length() + nBytes > maxLength)
+    require(nBytes >= 0, s"Negative write length: $nBytes")
+    if (length().toLong + nBytes.toLong > maxLength.toLong)
       throw SerializerException(
         s"Writer output limit of $maxLength bytes is exceeded")
   }
@@ -230,15 +231,18 @@ class SigmaByteWriter(
     this
   }
 
+  @inline private def bitsByteLength(nBits: Int): Int =
+    ((nBits.toLong + 7L) / 8L).toInt
+
   override def putBits(xs: Array[Boolean]): SigmaByteWriter.this.type = {
-    checkLimitBeforeWrite((xs.length + 7) / 8)
+    checkLimitBeforeWrite(bitsByteLength(xs.length))
     addPerItemCost(PutChunkCost, xs.length) // number of bits
     super.putBits(xs)
   }
 
   override def putBits(xs: Array[Boolean], info: DataInfo[Bits]): this.type = {
     ValueSerializer.addArgInfo(info)
-    checkLimitBeforeWrite((xs.length + 7) / 8)
+    checkLimitBeforeWrite(bitsByteLength(xs.length))
     addPerItemCost(PutChunkCost, xs.length) // number of bits
     w.putBits(xs)
     this
