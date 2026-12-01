@@ -116,14 +116,13 @@ class SubstConstantsCostTests extends AnyFunSuite with ContractsTestkit with Mat
     res.length should be > 60000
   }
 
-  test("output above MaxArrayLength is rejected at Colls.fromArray") {
+  test("output above MaxArrayLength is rejected by the final writer") {
     val inners = Seq(Array.fill[Byte](49994)(1), Array.fill[Byte](49995)(1))
 
     val ex = evalWithException(substNodeNested(inners))
 
-    ex shouldBe a [IllegalArgumentException]
-    ex.getMessage should fullyMatch regex
-      "requirement failed: Cannot create collection with size \\d+ greater than 100000"
+    ex shouldBe a [SerializerException]
+    ex.getMessage shouldBe "Writer output limit of 100000 bytes is exceeded"
   }
 
   test("nested collections are rejected mid-serialization by the writer limit") {
@@ -189,25 +188,25 @@ class SubstConstantsCostTests extends AnyFunSuite with ContractsTestkit with Mat
     parseItems.head.nItems shouldBe encoded.length
   }
 
-  test("default writer limit is 128 KiB") {
+  test("default writer limit is 32 MiB and accepts output above 128 KiB") {
     val w = sigma.serialization.SigmaSerializer.startWriter()
-    w.maxLength shouldBe 128 * 1024
-    w.putBytes(Array.fill[Byte](w.maxLength)(1))
+    w.maxLength shouldBe 32 * 1024 * 1024
+    w.putBytes(Array.fill[Byte](128 * 1024 + 1)(1))
+    w.putBytes(Array.fill[Byte](w.maxLength - w.length())(1))
 
     val ex = the[SerializerException] thrownBy w.put(1)
 
-    ex.getMessage shouldBe "Writer output limit of 131072 bytes is exceeded"
+    ex.getMessage shouldBe "Writer output limit of 33554432 bytes is exceeded"
   }
 
   test("putShortBytes checks the limit after writing two bytes") {
-    val w = sigma.serialization.SigmaSerializer.startWriter()
-    w.putBytes(Array.fill[Byte](w.maxLength - 2)(1))
+    val w = sigma.serialization.SigmaSerializer.startWriter(2, None, None)
     w.putShortBytes(1)
-    w.length() shouldBe w.maxLength
+    w.length() shouldBe 2
 
     val ex = the[SerializerException] thrownBy w.putShortBytes(1)
 
-    ex.getMessage shouldBe "Writer output limit of 131072 bytes is exceeded"
-    w.length() shouldBe w.maxLength + 2
+    ex.getMessage shouldBe "Writer output limit of 2 bytes is exceeded"
+    w.length() shouldBe 4
   }
 }

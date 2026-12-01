@@ -41,6 +41,11 @@ object SigmaBoolean {
         s"SigmaBoolean tree depth ${sb.depth} exceeds allowed maximum $MaxDepth")
   }
 
+  /** Computes expanded size, rejecting as soon as it exceeds the runtime limit. */
+  def checkSize(sb: SigmaBoolean): Unit = {
+    val _ = sb.size
+  }
+
   /** Compute total size of the trees in the collection of children. */
   def totalSize(children: Seq[SigmaBoolean]): Int = {
     var res = 0
@@ -216,6 +221,7 @@ object CAND {
     else {
       val and = CAND(res.toSeq)
       SigmaBoolean.checkDepth(and)
+      SigmaBoolean.checkSize(and)
       and
     }
   }
@@ -257,6 +263,7 @@ object COR {
     else {
       val or = COR(res.toSeq)
       SigmaBoolean.checkDepth(or)
+      SigmaBoolean.checkSize(or)
       or
     }
   }

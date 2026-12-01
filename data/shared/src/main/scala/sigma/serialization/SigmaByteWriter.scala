@@ -16,7 +16,7 @@ import SigmaByteWriter._
   * @param maxLength                 hard limit on the number of bytes this writer can
   *                                  accept. Attempts to write beyond the limit throw
   *                                  [[SerializerException]] as soon as the limit is
-  *                                  exceeded. Defaults to 128 KiB.
+  *                                  exceeded. Defaults to 32 MiB.
   */
 class SigmaByteWriter(
   override val w: Writer,
@@ -302,7 +302,7 @@ class SigmaByteWriter(
 
 object SigmaByteWriter {
 
-  val DefaultMaxLength: Int = 128 * 1024
+  val DefaultMaxLength: Int = 32 * 1024 * 1024
 
   /** Callback to accumulate fixed costs. */
   type FixedCostCallback = OperationCostInfo[FixedCost] => Unit

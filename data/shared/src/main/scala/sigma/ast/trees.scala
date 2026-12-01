@@ -388,6 +388,7 @@ object AtLeast extends ValueCompanion {
     if (curBound == childrenLeft) return CAND.normalized(ch)
     val th = CTHRESHOLD(curBound, ch)
     SigmaBoolean.checkDepth(th)
+    SigmaBoolean.checkSize(th)
     th
   }
 }

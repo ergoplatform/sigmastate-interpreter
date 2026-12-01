@@ -225,6 +225,7 @@ trait Interpreter {
           reductionWithDeserialize(ergoTree, prop, context, env)
       }
       SigmaBoolean.checkDepth(res.value)
+      SigmaBoolean.checkSize(res.value)
       res
     }
   }

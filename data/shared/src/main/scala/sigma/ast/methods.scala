@@ -2005,7 +2005,7 @@ case object SGlobalMethods extends MonoTypeMethods {
     val addPerItemCostCallback = { (info: OperationCostInfo[PerItemCost], nItems: Int) =>
       E.addSeqCostNoOp(info.costKind, nItems, info.opDesc)
     }
-    val w = SigmaSerializer.startWriter(None,
+    val w = SigmaSerializer.startWriter(sigma.util.MaxArrayLength,
       Some(addFixedCostCallback), Some(addPerItemCostCallback))
 
     DataSerializer.serialize(value, mc.args(0).tpe, w)

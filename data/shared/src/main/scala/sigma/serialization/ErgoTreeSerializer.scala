@@ -370,7 +370,7 @@ class ErgoTreeSerializer {
         val constBytes = constW.toBytes // nConstants + serialized new constants
 
         // start composing the resulting tree bytes
-        val w = SigmaSerializer.startWriter(None, addFixedCostCallbackOpt, addPerItemCostCallbackOpt)
+        val w = SigmaSerializer.startWriter(MaxArrayLength, addFixedCostCallbackOpt, addPerItemCostCallbackOpt)
         w.put(header) // header byte
 
         if (VersionContext.current.isV3OrLaterErgoTreeVersion) {
@@ -385,7 +385,7 @@ class ErgoTreeSerializer {
         w.putBytes(treeBytes)   // tree section
         w.toBytes
       } else {
-        val w = SigmaSerializer.startWriter()
+        val w = SigmaSerializer.startWriter(MaxArrayLength, None, None)
         w.put(header)
 
         // for v4.x compatibility we save constants.length here (see the above comment to
