@@ -209,4 +209,15 @@ class SubstConstantsCostTests extends AnyFunSuite with ContractsTestkit with Mat
     ex.getMessage shouldBe "Writer output limit of 2 bytes is exceeded"
     w.length() shouldBe 4
   }
+
+  test("putBytes rejects overflowing or negative lengths before writing") {
+    val w = sigma.serialization.SigmaSerializer.startWriter(10, None, None)
+    w.put(1)
+
+    val overflowEx = the[SerializerException] thrownBy w.putBytes(Array[Byte](1, 2), 0, Int.MaxValue)
+    overflowEx.getMessage shouldBe "Writer output limit of 10 bytes is exceeded"
+
+    the[IllegalArgumentException] thrownBy w.putBytes(Array[Byte](1, 2), 0, -1)
+    w.length() shouldBe 1
+  }
 }
