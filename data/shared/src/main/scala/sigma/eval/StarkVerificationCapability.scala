@@ -5,6 +5,7 @@
  */
 package sigma.eval
 
+import sigma.Coll
 import sigma.ast.JitCost
 import sigma.stark.ErgoStarkStatement
 
@@ -111,17 +112,29 @@ object StarkVerificationCapability {
       * - final chunk has length in 1..65,535
       * - total length in [minProofBytes, maxProofBytes]
       */
-    def isCanonicalChunkPartition(chunkLengths: Array[Int]): Boolean = {
-      if (chunkLengths == null || chunkLengths.isEmpty || chunkLengths.length > maxChunkCount) return false
+    def isCanonicalChunkPartition(chunkLengths: Array[Int]): Boolean =
+      chunkLengths != null && isCanonicalChunkPartition(chunkLengths.length, i => chunkLengths(i))
+
+    /** Validates canonical 65,535-byte chunk partitioning directly over evaluated chunks
+      * without intermediate length-array allocation.
+      */
+    def isCanonicalChunkPartition(chunks: Coll[Coll[Byte]]): Boolean =
+      chunks != null && isCanonicalChunkPartition(chunks.length, i => {
+        val c = chunks(i)
+        if (c == null) -1 else c.length
+      })
+
+    private def isCanonicalChunkPartition(chunkCount: Int, lengthAt: Int => Int): Boolean = {
+      if (chunkCount <= 0 || chunkCount > maxChunkCount) return false
       var total = 0L
-      val lastIdx = chunkLengths.length - 1
+      val lastIdx = chunkCount - 1
       var i = 0
       while (i < lastIdx) {
-        if (chunkLengths(i) != MaxProofChunkBytes) return false
+        if (lengthAt(i) != MaxProofChunkBytes) return false
         total += MaxProofChunkBytes.toLong
         i += 1
       }
-      val lastLen = chunkLengths(lastIdx)
+      val lastLen = lengthAt(lastIdx)
       if (lastLen <= 0 || lastLen > MaxProofChunkBytes) return false
       total += lastLen.toLong
       total >= minProofBytes.toLong && total <= maxProofBytes.toLong

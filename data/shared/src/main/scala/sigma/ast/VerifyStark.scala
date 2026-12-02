@@ -108,26 +108,11 @@ case class VerifyStark(
               if (evaluatedPayload.length > active.maxApplicationPayloadBytes) return false
 
               val evaluatedChunks = proofChunks.evalTo[Coll[Coll[Byte]]](env)
-              val chunkCount = evaluatedChunks.length
-              if (chunkCount <= 0 || chunkCount > active.maxChunkCount) return false
-              var totalProofBytes = 0L
-              val lastIdx = chunkCount - 1
-              var i = 0
-              while (i < lastIdx) {
-                if (evaluatedChunks(i).length != sigma.eval.StarkVerificationCapability.MaxProofChunkBytes)
-                  return false
-                totalProofBytes += sigma.eval.StarkVerificationCapability.MaxProofChunkBytes.toLong
-                i += 1
-              }
-              val lastLen = evaluatedChunks(lastIdx).length
-              if (lastLen <= 0 || lastLen > sigma.eval.StarkVerificationCapability.MaxProofChunkBytes)
-                return false
-              totalProofBytes += lastLen.toLong
-              if (totalProofBytes < active.minProofBytes.toLong || totalProofBytes > active.maxProofBytes.toLong)
-                return false
+              if (!active.isCanonicalChunkPartition(evaluatedChunks)) return false
 
+              val chunkCount = evaluatedChunks.length
               val chunkArrays = new Array[Array[Byte]](chunkCount)
-              i = 0
+              var i = 0
               while (i < chunkCount) {
                 chunkArrays(i) = evaluatedChunks(i).toArray
                 i += 1
