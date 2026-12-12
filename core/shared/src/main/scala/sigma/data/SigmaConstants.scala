@@ -90,7 +90,7 @@ object SigmaConstants {
     "Nested pair collection depth should not be greater than provided value") {
   }
 
-  object MaxConstructedTypeDepth extends SizeConstant[Int](8, 19,
+  object MaxConstructedTypeDepth extends SizeConstant[Int](10, 19,
     "Constructed type descriptor nesting depth should not be greater than provided value") {
   }
 

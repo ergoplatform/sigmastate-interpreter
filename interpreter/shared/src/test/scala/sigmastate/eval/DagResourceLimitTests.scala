@@ -193,7 +193,7 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     error.getMessage should include("129")
   }
 
-  test("constructed types accept depth 8 and reject depth 9 when size is small") {
+  test("constructed types accept depth 10 and reject depth 11 when size is small") {
     def nested(depth: Int): SType = {
       var result: SType = SInt
       (1 to depth).foreach { _ =>
@@ -204,7 +204,7 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
 
     val atLimit = nested(SigmaConstants.MaxConstructedTypeDepth.value)
     atLimit.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
-    atLimit.typeSize shouldBe 17
+    atLimit.typeSize shouldBe 21
 
     val error = the[ValidationException] thrownBy nested(SigmaConstants.MaxConstructedTypeDepth.value + 1)
     error.rule shouldBe CheckTypeLimits
@@ -239,11 +239,11 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
       result
     }
 
-    val validInput = nested(6)
+    val validInput = nested(8)
     val validResult = SCollection(STuple(validInput, SByte))
     validResult.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
 
-    val invalidInput = nested(7)
+    val invalidInput = nested(9)
     val error = the[ValidationException] thrownBy SCollection(STuple(invalidInput, SByte))
     error.rule shouldBe CheckTypeLimits
   }
