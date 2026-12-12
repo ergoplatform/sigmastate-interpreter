@@ -530,9 +530,9 @@ class CollsTests extends AnyPropSpec with ScalaCheckPropertyChecks with Matchers
 
       checkColls(repl, coll)
     }
-    forAll (byteGen, longGen, intGen, indexGen, indexGen, minSuccess) { (b, d, i, n, m) =>
-      val repl = builder.replicate(n, (b, ((i, (("string", builder.replicate(m, n)), Array(1, 2, 3, 4))), (d, b))))
-      val coll = builder.fromArray(Array.fill(n)((b, ((i, (("string", builder.fromArray(Array.fill(m)(n))), Array(1, 2, 3, 4))), (d, b)))))
+    forAll (byteGen, longGen, intGen, indexGen, indexGen, minSuccess) { (b, d, _, n, m) =>
+      val repl = builder.replicate(n, (b, (("string", builder.replicate(m, n)), (d, b))))
+      val coll = builder.fromArray(Array.fill(n)((b, (("string", builder.fromArray(Array.fill(m)(n))), (d, b)))))
 
       checkColls(repl, coll)
     }

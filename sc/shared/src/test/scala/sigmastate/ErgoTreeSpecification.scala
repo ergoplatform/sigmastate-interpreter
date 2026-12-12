@@ -9,7 +9,7 @@ import sigma.ast.syntax.{SValue, SigmaPropValue, TrueSigmaProp}
 import sigma.data.RType.asType
 import sigma.data.{Nullable, RType, TrivialProp}
 import sigma.validation.ValidationException
-import sigma.validation.ValidationRules.CheckTypeCode
+import sigma.validation.ValidationRules.{CheckTypeCode, CheckTypeLimits}
 import ErgoTree.HeaderType
 import sigma.ast.SBigIntMethods.{ToUnsigned, ToUnsignedMod}
 import sigma.ast.SUnsignedBigIntMethods.{ModInverseMethod, ModMethod, MultiplyModMethod, PlusModMethod, SubtractModMethod, ToSignedMethod}
@@ -835,14 +835,9 @@ class ErgoTreeSpecification extends SigmaDslTesting with ContractsTestkit with C
           )
         }
 
-        { // depth 60
-          val cf = mkCompiledFunc(60)
-          exprCostForSize(1, cf, None) shouldBe JitCost(2194)
-
-          assertExceptionThrown(
-            exprCostForSize(2, cf, None),
-            exceptionLike[CostLimitException]("Estimated execution cost JitCost(10000001) exceeds the limit JitCost(10000000)")
-          )
+        { // depth 60 exceeds the constructed-type depth limit before evaluation
+          val error = the[ValidationException] thrownBy mkCompiledFunc(60)
+          error.rule shouldBe CheckTypeLimits
         }
 
       }
