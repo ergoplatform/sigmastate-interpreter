@@ -48,14 +48,17 @@ object SigmaBoolean {
 
   /** Compute total size of the trees in the collection of children. */
   def totalSize(children: Seq[SigmaBoolean]): Int = {
+    val limit = SigmaConstants.MaxSigmaPropSizeInBytes.value
     var res = 0
     val len = children.length
     cfor(0)(_ < len, _ + 1) { i =>
-      res = java7.compat.Math.addExact(res, children(i).size)
-      if (res >= SigmaConstants.MaxSigmaPropSizeInBytes.value) {
+      val childSize = children(i).size
+      require(childSize >= 0, s"Negative SigmaBoolean child size: $childSize")
+      if (childSize >= limit || res >= limit - childSize) {
         throw SerializerException(
-          s"Sigma proposition size $res exceeds limit ${SigmaConstants.MaxSigmaPropSizeInBytes.value}")
+          s"Sigma proposition size ${res.toLong + childSize.toLong + 1L} exceeds limit $limit")
       }
+      res += childSize
     }
     res
   }

@@ -150,6 +150,7 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
 
     compareException(xs, ys, -1) shouldBe a[IndexOutOfBoundsException]
     compareException(xs, ys, xs.length) shouldBe a[IndexOutOfBoundsException]
+    compareException(xs, intColl(1, 2).value, 1) shouldBe a[IndexOutOfBoundsException]
   }
 
   test("equalElementsFrom rejects function elements") {
@@ -203,10 +204,12 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
     val startError = evalException(startsWith(fnColl, fnColl, fnNode.tpe))
     val endError = evalException(endsWith(fnColl, fnColl, fnNode.tpe))
 
-    startError.getCause shouldBe a[RuntimeException]
-    endError.getCause shouldBe a[RuntimeException]
-    startError.getCause.getMessage should include("Cannot compare")
-    endError.getCause.getMessage should include("Cannot compare")
+    val startCause = Option(startError.getCause).getOrElse(startError)
+    val endCause = Option(endError.getCause).getOrElse(endError)
+    startCause shouldBe a[RuntimeException]
+    endCause shouldBe a[RuntimeException]
+    startCause.getMessage should include("Cannot compare")
+    endCause.getMessage should include("Cannot compare")
   }
 
   test("nested comparisons stop at the cost limit") {

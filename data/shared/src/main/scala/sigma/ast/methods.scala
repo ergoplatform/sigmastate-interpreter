@@ -815,7 +815,11 @@ object SCollectionHelpers {
   def equalElementsFrom[A](xs: Coll[A], ys: Coll[A], offset: Int)
                           (implicit E: ErgoTreeEvaluator): Boolean = {
     if (ys.length > xs.length) false
-    else {
+    else if (ys.isEmpty) true
+    else if (offset < 0 || offset > xs.length - ys.length) {
+      throw new IndexOutOfBoundsException(
+        s"offset $offset is out of bounds for xs length ${xs.length} and ys length ${ys.length}")
+    } else {
       var i = 0
       var equal = true
       while (i < ys.length && equal) {

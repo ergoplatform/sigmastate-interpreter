@@ -83,12 +83,21 @@ class SigmaBooleanSizeLimitTests extends AnyFunSuite with ContractsTestkit with 
   }
 
   test("oversized nodes are rejected before integer overflow") {
+    val leaf = ProveDlog(CryptoConstants.dlogGroup.generator)
     val huge = new ProveDlog(CryptoConstants.dlogGroup.generator) {
       override def size: Int = Int.MaxValue
     }
 
     val error = the[SerializerException] thrownBy SigmaBoolean.totalSize(Seq(huge, huge))
     error.getMessage should include("exceeds limit 1024")
+
+    val overflowError = the[SerializerException] thrownBy SigmaBoolean.totalSize(Seq(leaf, huge))
+    overflowError.getMessage should include("exceeds limit 1024")
+
+    val negative = new ProveDlog(CryptoConstants.dlogGroup.generator) {
+      override def size: Int = -1
+    }
+    the[IllegalArgumentException] thrownBy SigmaBoolean.totalSize(Seq(leaf, negative))
   }
 
   test("negative per-item counts are rejected while zero keeps its previous cost") {

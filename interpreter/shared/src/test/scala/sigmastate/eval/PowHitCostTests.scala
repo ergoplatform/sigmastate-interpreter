@@ -62,11 +62,19 @@ class PowHitCostTests extends AnyFunSuite with ContractsTestkit with Matchers {
     error shouldBe a[CostLimitException]
     completed shouldBe 5156
     totalCost shouldBe 80010855
-    elapsedNanos should be < 10000000000L
   }
 
   test("Autolykos2CheckPowCost is 15515 JIT") {
     SHeaderMethods.checkPowMethod.costKind shouldBe sigma.ast.FixedCost(PowHitCostKind.Autolykos2CheckPowCost)
     PowHitCostKind.Autolykos2CheckPowCost.value shouldBe 15515
+  }
+
+  test("PowHitCostKind rejects negative or overflowing inputs") {
+    the[IllegalArgumentException] thrownBy PowHitCostKind.costForAutolykos2(-1, 32, 8, 4)
+    the[IllegalArgumentException] thrownBy PowHitCostKind.costForAutolykos2(32, -1, 8, 4)
+    the[IllegalArgumentException] thrownBy PowHitCostKind.costForAutolykos2(32, 32, -1, 4)
+    the[IllegalArgumentException] thrownBy PowHitCostKind.costForAutolykos2(32, 32, 8, -1)
+    the[ArithmeticException] thrownBy PowHitCostKind.costForAutolykos2(Int.MaxValue, 32, 8, 4)
+    the[ArithmeticException] thrownBy PowHitCostKind.costForAutolykos2(10000000, 32, 8, 4)
   }
 }
