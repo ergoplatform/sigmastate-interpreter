@@ -485,18 +485,13 @@ class BasicOpsSpecification extends CompilerTestingCommons
       BigInt(values).mod(td.TestData.BigIntMaxValue.asInstanceOf[CBigInt].wrappedValue)
     }
 
-    @tailrec
     def sign(msg: Array[Byte], secretKey: BigInt): (GroupElement, BigInt) = {
       val r = randBigInt
 
       val a: GroupElement = g.exp(CBigInt(r.bigInteger))
       val z = (r + secretKey * BigInt(scorex.crypto.hash.Blake2b256(msg))).mod(CryptoConstants.groupOrder)
 
-      if(z.bitLength > 255) {
-        (a, z)
-      } else {
-        sign(msg,secretKey)
-      }
+      (a, z)
     }
 
     val holderSecret = randBigInt
@@ -506,11 +501,14 @@ class BasicOpsSpecification extends CompilerTestingCommons
     val message = Array.fill(5)(1.toByte)
 
     val (a, z) = sign(message, holderSecret)
+    val zBytes = withVersions(VersionContext.MaxSupportedScriptVersion, VersionContext.MaxSupportedScriptVersion) {
+      CSigmaDslBuilder.serialize(SigmaDsl.UnsignedBigInt(z.bigInteger))
+    }
 
     val customExt: Seq[(Byte, EvaluatedValue[_ <: SType])] = Map(
       0.toByte -> GroupElementConstant(holderPk),
       1.toByte -> GroupElementConstant(a),
-      2.toByte -> UnsignedBigIntConstant(z.bigInteger)
+      2.toByte -> ByteArrayConstant(zBytes)
     ).toSeq
 
     def schnorrTest() = {
@@ -529,7 +527,7 @@ class BasicOpsSpecification extends CompilerTestingCommons
            |      val aBytes = a.getEncoded
            |
            |      // z of signature in (a, z)
-           |      val z = getVar[UnsignedBigInt](2).get
+           |      val z = Global.deserializeTo[UnsignedBigInt](getVar[Coll[Byte]](2).get)
            |
            |      // Signature is valid if g^z = a * x^e
            |      val properSignature = g.exp(z) == a.multiply(holder.exp(eInt))

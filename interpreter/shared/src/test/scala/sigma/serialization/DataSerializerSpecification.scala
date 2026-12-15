@@ -14,6 +14,8 @@ import sigma.Extensions.ArrayOps
 import sigma.crypto.EcPointType
 import sigma.eval.SigmaDsl
 import sigma.util.Extensions.{BigIntegerOps, EcpOps, SigmaBooleanOps}
+import sigma.validation.ValidationRules.CheckTypeLimits
+import sigma.validation.ValidationException
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
 import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
 import sigmastate.utils.Helpers
@@ -170,9 +172,8 @@ class DataSerializerSpecification extends SerializationSpecification {
         val w = SigmaSerializer.startWriter()
         DataSerializer.serialize(tup.asWrappedType, STuple(Array.fill(len)(SInt)), w)
       },
-      { t =>
-        t.isInstanceOf[RuntimeException] &&
-        t.getMessage.contains(s"Length of tuple $len exceeds ${0xFFFF} limit.")
+      { case ValidationException(_, CheckTypeLimits, _, _) => true
+        case _ => false
       })
 
     val tooBigBytes  = Helpers.decodeBytes(

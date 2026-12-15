@@ -82,6 +82,18 @@ object SigmaConstants {
     "Type descriptor nesting depth should not be greater than provided value") {
   }
 
+  object MaxTypeSize extends SizeConstant[Int](128, 17,
+    "Expanded type descriptor size should not be greater than provided value") {
+  }
+
+  object MaxPairDepth extends SizeConstant[Int](4, 18,
+    "Nested pair collection depth should not be greater than provided value") {
+  }
+
+  object MaxConstructedTypeDepth extends SizeConstant[Int](10, 19,
+    "Constructed type descriptor nesting depth should not be greater than provided value") {
+  }
+
   /** List of registered size constants with unique ids. */
   val ConstTable: Seq[SizeConstant[_]] = {
     val rows = Seq(
@@ -99,7 +111,10 @@ object SigmaConstants {
       MaxLoopLevelInCostFunction,
       VotesArraySize,
       AutolykosPowSolutionNonceArraySize,
-      MaxTypeDepth
+      MaxTypeDepth,
+      MaxTypeSize,
+      MaxPairDepth,
+      MaxConstructedTypeDepth
     )
     require(rows.length == rows.distinctBy(_.id).length, s"Duplicate constant id in $rows")
     rows

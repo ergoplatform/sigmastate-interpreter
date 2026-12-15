@@ -1,12 +1,13 @@
 package sigma.data
 
 import debox.{Buffer, cfor}
-import sigma.Evaluation.stypeToRType
 import sigma.data.CollOverArray.equalsPairCollWithCollOverArray
 import sigma.data.RType._
 import sigma.util.{CollectionUtil, MaxArrayLength, safeConcatArrays_v5}
 import sigma.{Coll, CollBuilder, PairColl, VersionContext, requireSameLength}
 import sigma.rtypeToClassTag
+
+import scala.collection.mutable
 
 class CollOverArray[@specialized A](val toArray: Array[A], val builder: CollBuilder)
                                    (implicit tA: RType[A]) extends Coll[A] {
@@ -67,10 +68,8 @@ class CollOverArray[@specialized A](val toArray: Array[A], val builder: CollBuil
 
   def indices: Coll[Int] = builder.fromArray(toArray.indices.toArray)
 
-  override def flatMap[B: RType](f: A => Coll[B]): Coll[B] = {
-    implicit val ctB = RType[B].classTag
-    builder.fromArray(toArray.flatMap(x => f(x).toArray))
-  }
+  override def flatMap[B: RType](f: A => Coll[B]): Coll[B] =
+    CollOverArray.flatMap(this, f, builder)
 
   override def segmentLength(p: A => Boolean, from: Int): Int = toArray.segmentLength(p, from)
 
@@ -157,6 +156,24 @@ class CollOverArray[@specialized A](val toArray: Array[A], val builder: CollBuil
 }
 
 object CollOverArray {
+
+  private[data] def flatMap[A, B](xs: Coll[A], f: A => Coll[B], builder: CollBuilder)
+      (implicit tB: RType[B]): Coll[B] = {
+    val output = {
+      implicit val ctB = tB.classTag
+      mutable.ArrayBuilder.make[B]
+    }
+    var currentLength = 0
+    cfor(0)(_ < xs.length, _ + 1) { i =>
+      val next = f(xs(i))
+      val newLength = currentLength.toLong + next.length
+      require(newLength <= MaxArrayLength,
+        s"Cannot create collection with size $newLength greater than $MaxArrayLength")
+      output ++= next.toArray
+      currentLength = newLength.toInt
+    }
+    builder.fromArray(output.result())
+  }
 
   // comparing PairColl and CollOverArray instances
   private[data] def equalsPairCollWithCollOverArray(pc: PairColl[Any, Any], coa: CollOverArray[Any]): Boolean = {
@@ -271,7 +288,26 @@ private[sigma] class CollOverArrayBuilder extends CollBuilder {
   }
 }
 
+object PairOfCols {
+  private[data] def depthOf(coll: Coll[_]): Int = coll match {
+    case pair: PairOfCols[_, _] => pair.pairDepth
+    case _ => 0
+  }
+}
+
 class PairOfCols[@specialized L, @specialized R](val ls: Coll[L], val rs: Coll[R]) extends PairColl[L,R] {
+
+  private[data] lazy val pairDepth: Int = {
+    val depth = 1 + math.max(PairOfCols.depthOf(ls), PairOfCols.depthOf(rs))
+    if (depth > SigmaConstants.MaxPairDepth.value) {
+      throw new IllegalArgumentException(
+        s"Pair collection depth $depth exceeds allowed maximum ${SigmaConstants.MaxPairDepth.value}")
+    }
+    depth
+  }
+
+  // Validate every instance at construction without rechecking at every operation.
+  pairDepth
 
   override def equals(that: scala.Any): Boolean = (this eq that.asInstanceOf[AnyRef]) || (that match {
     case that: PairColl[_, _] if that.tItem == this.tItem =>
@@ -297,14 +333,14 @@ class PairOfCols[@specialized L, @specialized R](val ls: Coll[L], val rs: Coll[R
 
   override def builder: CollBuilder = ls.builder
   override def toArray: Array[(L, R)] = ls.toArray.zip(rs.toArray)
-  @inline override def length: Int = if (ls.length <= rs.length) ls.length else rs.length
+  override lazy val length: Int = math.min(ls.length, rs.length)
   @inline override def apply(i: Int): (L, R) = (ls(i), rs(i))
 
   override def isEmpty: Boolean = length == 0
 
   override def nonEmpty: Boolean = length > 0
 
-  override def isDefinedAt(idx: Int): Boolean = ls.isDefinedAt(idx) && rs.isDefinedAt(idx)
+  override def isDefinedAt(idx: Int): Boolean = idx >= 0 && idx < length
 
   override def getOrElse(i: Int, default: (L, R)): (L, R) =
     if (i >= 0 && i < this.length)
@@ -408,7 +444,7 @@ class PairOfCols[@specialized L, @specialized R](val ls: Coll[L], val rs: Coll[R
   override def indices: Coll[Int] = if (ls.length <= rs.length) ls.indices else rs.indices
 
   override def flatMap[B: RType](f: ((L, R)) => Coll[B]): Coll[B] =
-    builder.fromArray(toArray.flatMap(p => f(p).toArray))
+    CollOverArray.flatMap(this, f, builder)
 
   override def segmentLength(p: ((L, R)) => Boolean, from: Int): Int = {
     toArray.segmentLength(p, from)
