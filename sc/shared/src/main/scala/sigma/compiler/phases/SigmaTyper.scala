@@ -272,10 +272,12 @@ class SigmaTyper(val builder: SigmaBuilder,
                     || !expectedArgs.zip(newArgTypes).forall { case (ea, na) => ea == SAny || ea == na })
                     error(s"For method $n expected args: $expectedArgs; actual: $newArgTypes", sel.sourceContext)
                   val methodConcrType = method.withSType(concrFunTpe.asFunc.withReceiverType(newObj.tpe))
+                  // type parameters which are stored in MethodCall, but can be inferred from the arguments
+                  val explicitSubst = subst.filter { case (tv, _) => method.explicitTypeArgs.contains(tv) }
                   methodConcrType.irInfo.irBuilder
                     .filter(_ => lowerMethodCalls)
-                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, Map()))
-                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, Map()))
+                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, explicitSubst))
+                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, explicitSubst))
                 case _ =>
                   val newSelect = mkSelect(newObj, n, Some(concrFunTpe)).withSrcCtx(sel.sourceContext)
                   mkApply(newSelect, newArgs.toArray[SValue])
