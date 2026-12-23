@@ -70,6 +70,20 @@ class SigmaParserTest extends AnyPropSpec with ScalaCheckPropertyChecks with Mat
   def or(l: SValue, r: SValue) = MethodCallLike(l, "||", IndexedSeq(r))
   def xor(l: SValue, r: SValue) = MethodCallLike(l, "^", IndexedSeq(r))
 
+  property("smallest Int and Long literals") {
+    parse("-2147483648") shouldBe IntConstant(Int.MinValue)
+    parse("-0x80000000") shouldBe IntConstant(Int.MinValue)
+    parse("-9223372036854775808L") shouldBe LongConstant(Long.MinValue)
+    parse("-0x8000000000000000L") shouldBe LongConstant(Long.MinValue)
+    parse("10 - -2147483648") shouldBe Minus(10, Int.MinValue)
+
+    // other forms of negation are parsed as before
+    parse("- 10") shouldBe IntConstant(-10)
+    parse("10 -11") shouldBe Minus(10, 11)
+    parse("-10.toLong") shouldBe Select(IntConstant(-10), "toLong")
+    parse("-x") shouldBe Negation(IntIdent("x"))
+  }
+
   property("simple expressions") {
     parse("10") shouldBe IntConstant(10)
     parse("-10") shouldBe IntConstant(-10)
