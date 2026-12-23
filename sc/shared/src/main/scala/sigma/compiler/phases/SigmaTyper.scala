@@ -291,6 +291,10 @@ class SigmaTyper(val builder: SigmaBuilder,
       val method = SGlobalMethods.method(ident.name).get
       val srcCtx = a.sourceContext
       val newArgs = args.map(assignType(env, _))
+      val argTypes = method.stype.tDom.tail // without the `Global` receiver
+      val newArgTypes = newArgs.map(_.tpe)
+      if (newArgTypes.length != argTypes.length || unifyTypeLists(argTypes, newArgTypes).isEmpty)
+        error(s"Invalid argument type of application $a: expected $argTypes; actual: $newArgTypes", srcCtx)
       processGlobalMethod(srcCtx, method, newArgs)
 
     case app @ Apply(f, args) =>
