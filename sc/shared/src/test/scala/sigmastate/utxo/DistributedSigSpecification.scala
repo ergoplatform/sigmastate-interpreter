@@ -534,4 +534,18 @@ class DistributedSigSpecification extends CompilerTestingCommons
     // Compound proof from Bob is correct
     verifier.verifySignature(sigmaTree, msg, sigBob)(null) shouldBe true
   }
+
+  // a transaction can spend such an input together with inputs which need a distributed signature
+  property("no hints for an input which can be spent without a signature") {
+    val ctx = fakeContext
+    val prover = new ErgoLikeTestProvingInterpreter
+    val pubkey = prover.dlogSecrets.head.publicImage
+    val prop = mkTestErgoTree(compile(Map(), "sigmaProp(HEIGHT >= 0)").asSigmaProp)
+
+    prover.generateCommitments(prop, ctx) shouldBe HintsBag.empty
+
+    val proof = prover.prove(prop, ctx, fakeMessage, HintsBag.empty).get.proof
+    proof shouldBe empty
+    prover.bagForMultisig(ctx, prop, proof, Seq(pubkey)) shouldBe HintsBag.empty
+  }
 }

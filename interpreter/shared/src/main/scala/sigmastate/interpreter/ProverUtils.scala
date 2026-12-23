@@ -1,7 +1,7 @@
 package sigmastate.interpreter
 
 import sigma.ast.ErgoTree
-import sigma.data.{ProveDHTuple, ProveDlog, SigmaBoolean, SigmaConjecture, SigmaLeaf}
+import sigma.data.{ProveDHTuple, ProveDlog, SigmaBoolean, SigmaConjecture, SigmaLeaf, TrivialProp}
 import sigma.serialization.SigSerializer
 import sigmastate._
 import sigmastate.crypto.DLogProtocol.DLogProver
@@ -56,6 +56,8 @@ trait ProverUtils extends Interpreter {
           } else {
             bag
           }
+        case _: TrivialProp =>
+          bag // there is nothing to prove, so no commitments are needed
       }
     }
 
@@ -102,7 +104,7 @@ trait ProverUtils extends Interpreter {
                      simulatedSecretsToExtract: Seq[SigmaBoolean]): HintsBag = {
 
     val ut = SigSerializer.parseAndComputeChallenges(sigmaTree, proof)(null)
-    val proofTree = computeCommitments(ut).get.asInstanceOf[UncheckedSigmaTree]
+    val proofTree = computeCommitments(ut).get.asInstanceOf[UncheckedTree]
 
     def traverseNode(tree: ProofTree,
                      realPropositions: Seq[SigmaBoolean],
@@ -131,6 +133,8 @@ trait ProverUtils extends Interpreter {
             }
             hintsBag.addHints(hints: _*)
           } else hintsBag
+        case _ => // NoProof, when the proof is empty
+          hintsBag
       }
     }
 
