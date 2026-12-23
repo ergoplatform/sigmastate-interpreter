@@ -125,7 +125,7 @@ object Value extends js.Object {
       val hex = value.asInstanceOf[sigma.BigInt].toBigInteger.toString(10)
       js.BigInt(hex)
     case sigma.UnsignedBigIntRType =>
-      val hex = value.asInstanceOf[sigma.BigInt].toBigInteger.toString(10)
+      val hex = value.asInstanceOf[CUnsignedBigInt].wrappedValue.toString(10)
       js.BigInt(hex)
     case sigma.GroupElementRType =>
       val point = value.asInstanceOf[CGroupElement].wrappedValue.asInstanceOf[Platform.Ecp]
