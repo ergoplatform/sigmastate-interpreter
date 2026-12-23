@@ -49,6 +49,9 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
     }
   }
 
+  private def rootCause(error: Throwable) =
+    Iterator.iterate[Throwable](error)(_.getCause).takeWhile(_ != null).toSeq.last
+
   private def compare[A](xs: Coll[A], ys: Coll[A], offset: Int,
                          costLimitInBlock: Int = 1000000): (Boolean, CErgoTreeEvaluator) = {
     val (_, evaluator) = newEvaluator(costLimitInBlock)
@@ -150,6 +153,8 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
 
     compareException(xs, ys, -1) shouldBe a[IndexOutOfBoundsException]
     compareException(xs, ys, xs.length) shouldBe a[IndexOutOfBoundsException]
+    // the first compared elements differ, the offset is still reported
+    compareException(xs, intColl(1, 2).value, 1) shouldBe a[IndexOutOfBoundsException]
   }
 
   test("equalElementsFrom rejects function elements") {
@@ -200,13 +205,14 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
     val fnNode = FuncValue(Vector((1, SInt)), ValUse(1, SInt))
     val fnColl = ConcreteCollection(Array(fnNode), fnNode.tpe)
 
-    val startError = evalException(startsWith(fnColl, fnColl, fnNode.tpe))
-    val endError = evalException(endsWith(fnColl, fnColl, fnNode.tpe))
+    // the error is wrapped on JVM and thrown as is on Scala.js
+    val startError = rootCause(evalException(startsWith(fnColl, fnColl, fnNode.tpe)))
+    val endError = rootCause(evalException(endsWith(fnColl, fnColl, fnNode.tpe)))
 
-    startError.getCause shouldBe a[RuntimeException]
-    endError.getCause shouldBe a[RuntimeException]
-    startError.getCause.getMessage should include("Cannot compare")
-    endError.getCause.getMessage should include("Cannot compare")
+    startError shouldBe a[RuntimeException]
+    endError shouldBe a[RuntimeException]
+    startError.getMessage should include("Cannot compare")
+    endError.getMessage should include("Cannot compare")
   }
 
   test("nested comparisons stop at the cost limit") {

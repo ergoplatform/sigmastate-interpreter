@@ -808,14 +808,18 @@ object SCollectionHelpers {
     *
     * Empty `ys` always matches. If `ys.length > xs.length`, returns false without
     * inspecting `offset`. Otherwise `offset` must be non-negative and satisfy
-    * `offset + ys.length <= xs.length`; invalid offsets fail with the underlying
-    * collection's index exception. Comparison stops at the first mismatch, and
-    * [[DataValueComparer]] charges for every comparison, including nested values.
+    * `offset + ys.length <= xs.length`; an invalid offset fails with
+    * `IndexOutOfBoundsException` before any element is compared. Comparison stops at the
+    * first mismatch, and [[DataValueComparer]] charges for every comparison, including
+    * nested values.
     */
   def equalElementsFrom[A](xs: Coll[A], ys: Coll[A], offset: Int)
                           (implicit E: ErgoTreeEvaluator): Boolean = {
     if (ys.length > xs.length) false
     else {
+      if (ys.length > 0 && (offset < 0 || offset > xs.length - ys.length))
+        throw new IndexOutOfBoundsException(
+          s"offset $offset is out of range for lengths ${xs.length} and ${ys.length}")
       var i = 0
       var equal = true
       while (i < ys.length && equal) {
