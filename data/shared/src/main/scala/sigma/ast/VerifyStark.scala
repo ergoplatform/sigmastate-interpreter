@@ -27,6 +27,7 @@ import sigma.exceptions.{
 import sigma.serialization.OpCodes
 import sigma.serialization.ValueCodes.OpCode
 import sigma.stark.ErgoStarkStatement
+import sigma.validation.ValidationException
 
 /** Native STARK proof verifier node (EIP-0045, raw opcode `0xB9`).
   *
@@ -135,7 +136,12 @@ case class VerifyStark(
                 case Right(bytes) => bytes
               }
 
-              active.runtime.verify(statement, programIdBytes, chunkArrays)
+              try active.runtime.verify(statement, programIdBytes, chunkArrays)
+              catch {
+                case ve: ValidationException =>
+                  throw new StarkProfileRuntimeException(
+                    "STARK profile runtime threw ValidationException: " + ve.getMessage)
+              }
           }
         }
     }

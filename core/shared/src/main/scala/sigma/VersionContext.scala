@@ -42,6 +42,9 @@ case class VersionContext(activatedVersion: Byte, ergoTreeVersion: Byte) {
 }
 
 object VersionContext {
+  /** First ErgoTree version in which EIP-0045 VerifyStark is admissible. */
+  val StarkVerificationVersion: Byte = 4
+
   /** Maximum version of ErgoTree supported by this interpreter release.
     * See version bits in `ErgoTree.header` for more details.
     * This value should be increased with each new protocol update via soft-fork.
@@ -50,11 +53,9 @@ object VersionContext {
     * - in v4.0 must be 1
     * - in v5.x must be 2
     * - in v6.x must be 3
+    * - in v7.x (EIP-0045 v4) must be 4
     * etc.
     */
-  /** First ErgoTree version in which EIP-0045 VerifyStark is admissible. */
-  val StarkVerificationVersion: Byte = 4
-
   val MaxSupportedScriptVersion: Byte = StarkVerificationVersion // supported versions 0 through 4
 
   /** The first version of ErgoTree starting from which the JIT costing interpreter is used. */

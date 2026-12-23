@@ -80,7 +80,7 @@ abstract class ValueSerializer[V <: Value[SType]] extends SigmaSerializer[Value[
     * child's Sigma type must match [[valueChildren]] for the original node. Failures use
     * [[SerializerException]] with stable, serializer-owned diagnostics.
     */
-  final def rebuildValue(
+  private[sigma] final def rebuildValue(
       obj: Value[SType],
       children: IndexedSeq[Value[SType]]): Value[SType] = {
     val typedObj = checkedObject(obj)

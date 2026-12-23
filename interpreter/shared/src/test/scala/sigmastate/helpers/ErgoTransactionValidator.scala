@@ -15,6 +15,15 @@ class ErgoLikeTestInterpreter extends ErgoLikeInterpreter {
     isMeasureOperationTime = true,
     isDebug = true,
     isTestRun = true)
+
+  def testPreflightFullReduction(
+      ergoTree: sigma.ast.ErgoTree,
+      ctx: ErgoLikeContext): Either[sigmastate.interpreter.Interpreter.ReductionResult, StarkPreflightResult] =
+    preflightFullReduction(ergoTree, ctx)
+
+  def testContinueFullReduction(
+      preflight: StarkPreflightResult): sigmastate.interpreter.Interpreter.ReductionResult =
+    continueFullReduction(preflight)
 }
 
 class ErgoTransactionValidator(activatedVersion: Byte) {

@@ -1,6 +1,16 @@
 package sigma.eval
 
-import org.ergoplatform.ErgoBox
+import org.ergoplatform.{ErgoBox, ErgoBoxCandidate, UnsignedErgoLikeTransaction}
+import org.ergoplatform.sdk.{
+  AppkitProvingInterpreter,
+  CBlockchainParameters,
+  ExtendedInputBox,
+  ProverBuilder,
+  ReducingInterpreter,
+  UnreducedTransaction
+}
+import org.ergoplatform.sdk.wallet.protocol.context.CBlockchainStateContext
+import org.ergoplatform.validation.ValidationRules
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import scorex.crypto.hash.Blake2b256
@@ -8,16 +18,19 @@ import sigma.VersionContext
 import sigma.ast.SCollection.SByteArray
 import sigma.ast._
 import sigma.ast.syntax.SigmaPropValue
-import sigma.data.TrivialProp
+import sigma.data.{AvlTreeData, TrivialProp}
 import sigma.exceptions.{
   CostLimitException,
   OpcodeUnavailableException,
   StarkProfileQuarantinedException,
+  StarkProfileRuntimeException,
   StarkUnsupportedFutureGenerationException
 }
 import sigma.interpreter.ContextExtension
 import sigma.serialization.ValueSerializer
 import sigma.stark.ErgoStarkStatement
+import sigma.validation.{ChangedRule, ValidationException}
+import sigmastate.crypto.DLogProtocol.DLogProverInput
 import sigmastate.helpers.TestingHelpers.createBox
 import sigmastate.helpers.{ErgoLikeContextTesting, ErgoLikeTestInterpreter}
 import sigmastate.interpreter.Interpreter._
@@ -280,18 +293,18 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
     val ctx = ErgoLikeContextTesting.dummy(createBox(1000000L, tree), activatedVersion = 4)
       .withStarkVerificationCapability(snap)
 
-    val Right(preflight) = interpreter.preflightFullReduction(tree, ctx)
+    val Right(preflight) = interpreter.testPreflightFullReduction(tree, ctx)
     preflight.plan.occurrences.length shouldBe 1
     preflight.plan.occurrences.head.profileId match {
       case id: StaticStarkProfileId => id.bytes shouldBe pid
       case other                    => fail(s"expected StaticStarkProfileId, got $other")
     }
 
-    val res = interpreter.continueFullReduction(preflight)
+    val res = interpreter.testContinueFullReduction(preflight)
     res.value shouldBe TrivialProp.TrueProp
     runtime.calls shouldBe 1
 
-    an[IllegalStateException] should be thrownBy interpreter.continueFullReduction(preflight)
+    an[IllegalStateException] should be thrownBy interpreter.testContinueFullReduction(preflight)
   }
 
   test("v4 DeserializeContext scans substituted VerifyStark and enforces capability") {
@@ -347,9 +360,9 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
     val runtime1 = new RecordingRuntime(pid, result = true)
     val ctxWithoutR4 = ErgoLikeContextTesting.dummy(boxWithoutR4, activatedVersion = 4)
       .withStarkVerificationCapability(activeSnapshot(runtime1))
-    val Right(preflight1) = interpreter.preflightFullReduction(tree, ctxWithoutR4)
+    val Right(preflight1) = interpreter.testPreflightFullReduction(tree, ctxWithoutR4)
     preflight1.plan.occurrences.length shouldBe 1
-    interpreter.continueFullReduction(preflight1).value shouldBe TrivialProp.TrueProp
+    interpreter.testContinueFullReduction(preflight1).value shouldBe TrivialProp.TrueProp
     runtime1.calls shouldBe 1
 
     // Case 2: R4 present with TrueLeaf -> defaultCall is shadowed, yet STILL scanned once in plan.occurrences
@@ -358,9 +371,9 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
     val boxWithR4 = createBox(1000000L, tree, additionalRegisters = Map(ErgoBox.R4 -> ByteArrayConstant(trueBytes)))
     val ctxWithR4 = ErgoLikeContextTesting.dummy(boxWithR4, activatedVersion = 4)
       .withStarkVerificationCapability(Unavailable)
-    val Right(preflight2) = interpreter.preflightFullReduction(tree, ctxWithR4)
+    val Right(preflight2) = interpreter.testPreflightFullReduction(tree, ctxWithR4)
     preflight2.plan.occurrences.length shouldBe 1
-    an[OpcodeUnavailableException] should be thrownBy interpreter.continueFullReduction(preflight2)
+    an[OpcodeUnavailableException] should be thrownBy interpreter.testContinueFullReduction(preflight2)
   }
 
   test("runtime exception inside StarkProfileRuntime.verify fails closed") {
@@ -458,5 +471,161 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       }
     }
     runtime.calls shouldBe 0
+  }
+
+  test("ValidationException thrown by StarkProfileRuntime.verify wraps into StarkProfileRuntimeException even inside DeserializeContext with soft-fork-modified rule") {
+    val pid = digest(1)
+    val softForkedSettings = ValidationRules.currentSettings.updated(
+      ValidationRules.CheckValidOpCode.id,
+      ChangedRule(Array[Byte](0xb9.toByte)))
+    val runtimeVe = ValidationException(
+      "simulated validation error inside runtime",
+      ValidationRules.CheckValidOpCode,
+      Seq(0xb9.toByte))
+    val runtime = new RecordingRuntime(pid, thrown = runtimeVe)
+    val snap = activeSnapshot(runtime)
+
+    // 1. Direct VerifyStark call must fail closed with StarkProfileRuntimeException.
+    val directTree = v4Tree(executableNode(pid).toSigmaProp)
+    val directBox = createBox(1000000L, directTree)
+    val directCtx = ErgoLikeContextTesting.dummy(directBox, activatedVersion = 4)
+      .withValidationSettings(softForkedSettings)
+      .withStarkVerificationCapability(snap)
+    val directEx = the[StarkProfileRuntimeException] thrownBy interpreter.fullReduction(directTree, directCtx)
+    directEx.getMessage should include("simulated validation error inside runtime")
+    runtime.calls shouldBe 1
+
+    // 2. VerifyStark inside DeserializeContext under soft-fork-modified rule 1002 MUST NOT reduce to TrueProp.
+    val insertedBytes = VersionContext.withVersions(4, 4) {
+      ValueSerializer.serialize(executableNode(pid))
+    }
+    val deserTree = v4Tree(DeserializeContext(1, SBoolean).toSigmaProp)
+    val deserBox = createBox(1000000L, deserTree)
+    val ext = ContextExtension(Map(1.toByte -> ByteArrayConstant(insertedBytes)))
+    val deserCtx = ErgoLikeContextTesting.dummy(deserBox, activatedVersion = 4)
+      .withExtension(ext)
+      .withValidationSettings(softForkedSettings)
+      .withStarkVerificationCapability(snap)
+    val deserEx = the[StarkProfileRuntimeException] thrownBy interpreter.fullReduction(deserTree, deserCtx)
+    deserEx.getMessage should include("simulated validation error inside runtime")
+    runtime.calls shouldBe 2
+  }
+
+  test("SDK ReducingInterpreter, AppkitProvingInterpreter, and ProverBuilder support StarkVerificationCapability and default to fail-closed Unavailable") {
+    val pid = digest(1)
+    val dlog = DLogProverInput.random()
+    val recoveryProp = SigmaOr(Seq(
+      executableNode(pid).toSigmaProp,
+      SigmaPropConstant(dlog.publicImage)))
+    val tree = v4Tree(recoveryProp)
+    val inputBox = createBox(1000000L, tree)
+    val extInput = ExtendedInputBox(inputBox, ContextExtension.empty)
+    val outCandidate = new ErgoBoxCandidate(1000000L, ErgoTree.fromProposition(dlog.publicImage), creationHeight = 1)
+    val unsignedTx = UnsignedErgoLikeTransaction(
+      IndexedSeq(extInput.toUnsignedInput),
+      IndexedSeq.empty,
+      IndexedSeq(outCandidate))
+    val unreducedTx = UnreducedTransaction(unsignedTx, IndexedSeq(extInput), IndexedSeq.empty, IndexedSeq.empty)
+
+    val params = CBlockchainParameters(
+      storageFeeFactor = 1250000,
+      minValuePerByte = 360,
+      maxBlockSize = 1271009,
+      tokenAccessCost = 100,
+      inputCost = 2000,
+      dataInputCost = 100,
+      outputCost = 100,
+      maxBlockCost = 7000000,
+      softForkStartingHeight = None,
+      softForkVotesCollected = None,
+      blockVersion = 5.toByte)
+    val stateCtx = CBlockchainStateContext(
+      sigmaLastHeaders = ErgoLikeContextTesting.noHeaders,
+      previousStateDigest = AvlTreeData.dummy.digest,
+      sigmaPreHeader = ErgoLikeContextTesting.dummyPreHeader(1, ErgoLikeContextTesting.dummyPubkey))
+
+    // 1. Default binary-compatible constructors fail closed with OpcodeUnavailableException.
+    val defaultReducer = new ReducingInterpreter(params)
+    an[OpcodeUnavailableException] should be thrownBy
+      defaultReducer.reduceTransaction(unreducedTx, stateCtx, baseCost = 0)
+
+    val defaultProver = new AppkitProvingInterpreter(
+      IndexedSeq.empty, IndexedSeq(dlog), IndexedSeq.empty, params)
+    an[OpcodeUnavailableException] should be thrownBy
+      defaultProver.sign(unreducedTx, stateCtx, baseCost = 0).get
+    an[OpcodeUnavailableException] should be thrownBy
+      defaultProver.reduceTransaction(
+        unsignedTx, IndexedSeq(extInput), IndexedSeq.empty, stateCtx, baseCost = 0, IndexedSeq.empty)
+
+    val defaultBuilderProver = ProverBuilder.forMainnet(params).withDLogSecret(dlog.w).build()
+    an[OpcodeUnavailableException] should be thrownBy
+      defaultBuilderProver.sign(stateCtx, unreducedTx)
+
+    // Null capability is rejected eagerly.
+    an[IllegalArgumentException] should be thrownBy new ReducingInterpreter(params, null)
+    an[IllegalArgumentException] should be thrownBy
+      ProverBuilder.forMainnet(params).withStarkVerificationCapability(null)
+
+    // Non-ProverReduction snapshots (e.g. HistoricalBlockValidation, which can fall back to TrueProp
+    // on unknown future generations) are rejected eagerly by SDK reducers and ProverBuilder.
+    val nonProverRuntime = new RecordingRuntime(pid, result = false)
+    Seq(HistoricalBlockValidation, AdmissionValidation, CandidateConstruction).foreach { badPurpose =>
+      val badSnap = activeSnapshot(nonProverRuntime, purpose = badPurpose, starkGen = 2, maxSupportedGen = 1)
+      an[IllegalArgumentException] should be thrownBy new ReducingInterpreter(params, badSnap)
+      an[IllegalArgumentException] should be thrownBy new AppkitProvingInterpreter(
+        IndexedSeq.empty, IndexedSeq(dlog), IndexedSeq.empty, params, badSnap)
+      an[IllegalArgumentException] should be thrownBy
+        ProverBuilder.forMainnet(params).withStarkVerificationCapability(badSnap)
+    }
+
+    // 2. Configured ProverReduction snapshot lets SDK reduce and sign the recovery branch cleanly.
+    val runtime = new RecordingRuntime(pid, result = false)
+    val proverSnap = activeSnapshot(runtime, purpose = ProverReduction, starkGen = 1, maxSupportedGen = 1)
+
+    val capReducer = new ReducingInterpreter(params, proverSnap)
+    val reduced = capReducer.reduceTransaction(unreducedTx, stateCtx, baseCost = 0)
+    reduced.ergoTx.reducedInputs.length shouldBe 1
+    reduced.ergoTx.reducedInputs.head.reductionResult.value shouldBe dlog.publicImage
+    runtime.calls shouldBe 1
+
+    val capProver = new AppkitProvingInterpreter(
+      IndexedSeq.empty, IndexedSeq(dlog), IndexedSeq.empty, params, proverSnap)
+    val reduced6 = capProver.reduceTransaction(
+      unsignedTx, IndexedSeq(extInput), IndexedSeq.empty, stateCtx, baseCost = 0, IndexedSeq.empty)
+    reduced6.reducedInputs.length shouldBe 1
+    reduced6.reducedInputs.head.reductionResult.value shouldBe dlog.publicImage
+    runtime.calls shouldBe 2
+
+    val signedTry = capProver.sign(unreducedTx, stateCtx, baseCost = 0)
+    signedTry.isSuccess shouldBe true
+    runtime.calls shouldBe 3
+
+    val builderProver = ProverBuilder.forMainnet(params)
+      .withDLogSecret(dlog.w)
+      .withStarkVerificationCapability(proverSnap)
+      .build()
+    val builderSigned = builderProver.sign(stateCtx, unreducedTx)
+    builderSigned.ergoTx.inputs.length shouldBe 1
+    runtime.calls shouldBe 4
+
+    // Verify signed transaction end-to-end with HistoricalBlockValidation verifier snapshot.
+    val verifierRuntime = new RecordingRuntime(pid, result = false)
+    val verifySnap = activeSnapshot(verifierRuntime, purpose = HistoricalBlockValidation, starkGen = 1, maxSupportedGen = 1)
+    val verifyCtx = ErgoLikeContextTesting(
+      currentHeight = 1,
+      lastBlockUtxoRoot = AvlTreeData.dummy,
+      minerPubkey = ErgoLikeContextTesting.dummyPubkey,
+      boxesToSpend = IndexedSeq(inputBox),
+      spendingTransaction = builderSigned.ergoTx,
+      self = inputBox,
+      activatedVersion = 4).withStarkVerificationCapability(verifySnap)
+    val (verified, _) = interpreter.verify(
+      emptyEnv,
+      tree,
+      verifyCtx,
+      builderSigned.ergoTx.inputs.head.spendingProof,
+      builderSigned.ergoTx.messageToSign).get
+    verified shouldBe true
+    verifierRuntime.calls shouldBe 1
   }
 }

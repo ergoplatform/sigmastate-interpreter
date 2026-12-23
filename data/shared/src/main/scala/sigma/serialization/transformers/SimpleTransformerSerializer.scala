@@ -9,7 +9,7 @@ import sigma.serialization.SigmaByteWriter._
 
 case class SimpleTransformerSerializer[I <: SType, O <: SType]
 (opDesc: SimpleTransformerCompanion,
-cons: Value[I] => Value[O]) extends ValueSerializer[Transformer[I, O]] {
+ cons: Value[I] => Value[O]) extends ValueSerializer[Transformer[I, O]] {
   val inputInfo: DataInfo[SValue] = opDesc.argInfos(0)
 
   override protected def getValueChildren(obj: Transformer[I, O]): IndexedSeq[Value[SType]] =

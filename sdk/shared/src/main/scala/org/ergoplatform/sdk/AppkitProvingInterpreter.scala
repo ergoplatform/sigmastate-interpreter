@@ -10,6 +10,7 @@ import org.ergoplatform.sdk.wallet.secrets.ExtendedSecretKey
 import org.ergoplatform.validation.ValidationRules
 import sigma.VersionContext
 import sigma.data.{AvlTreeData, ProveDlog, SigmaBoolean}
+import sigma.eval.StarkVerificationCapability
 import sigma.interpreter.{ContextExtension, ProverResult}
 import sigma.util.Extensions.LongOps
 import sigmastate.crypto.DLogProtocol.DLogProverInput
@@ -35,8 +36,17 @@ class AppkitProvingInterpreter(
       val secretKeys: IndexedSeq[ExtendedSecretKey],
       val dLogInputs: IndexedSeq[DLogProverInput],
       val dhtInputs: IndexedSeq[DiffieHellmanTupleProverInput],
-      params: BlockchainParameters)
-  extends ReducingInterpreter(params) with ProverInterpreter {
+      params: BlockchainParameters,
+      starkVerificationCapability: StarkVerificationCapability)
+  extends ReducingInterpreter(params, starkVerificationCapability) with ProverInterpreter {
+
+  /** Binary-compatible pre-EIP-0045 constructor. Defaults to fail-closed `Unavailable`. */
+  def this(
+      secretKeys: IndexedSeq[ExtendedSecretKey],
+      dLogInputs: IndexedSeq[DLogProverInput],
+      dhtInputs: IndexedSeq[DiffieHellmanTupleProverInput],
+      params: BlockchainParameters) =
+    this(secretKeys, dLogInputs, dhtInputs, params, StarkVerificationCapability.Unavailable)
 
   override type CTX = ErgoLikeContext
   import org.ergoplatform.sdk.SdkIsos._
@@ -195,7 +205,8 @@ class AppkitProvingInterpreter(
         ValidationRules.currentSettings,
         costLimit = maxCost,
         initCost = currentCost,
-        activatedScriptVersion = (params.blockVersion - 1).toByte
+        activatedScriptVersion = (params.blockVersion - 1).toByte,
+        starkVerificationCapability = starkVerificationCapability
       )
 
       val reducedInput = reduce(Interpreter.emptyEnv, inputBox.box.ergoTree, context)

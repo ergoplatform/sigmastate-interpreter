@@ -413,7 +413,7 @@ trait Interpreter {
     * returned as `Left`; only a complete preflight produces a single-use
     * continuation.
     */
-  def preflightFullReduction(
+  private[sigmastate] def preflightFullReduction(
       ergoTree: ErgoTree,
       ctx: CTX): Either[ReductionResult, StarkPreflightResult] = {
     val treeVersion = effectiveTreeVersion(ergoTree)
@@ -441,7 +441,7 @@ trait Interpreter {
     * after enforcing capability availability and future-generation stale-node
     * policy.
     */
-  def continueFullReduction(preflight: StarkPreflightResult): ReductionResult = {
+  private[sigmastate] def continueFullReduction(preflight: StarkPreflightResult): ReductionResult = {
     val continuation = preflight.takeContinuation()
     VersionContext.withVersions(
       continuation.context.activatedScriptVersion,

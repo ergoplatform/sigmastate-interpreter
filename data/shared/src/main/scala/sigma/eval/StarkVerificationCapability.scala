@@ -240,9 +240,6 @@ object StarkVerificationCapability {
       return Left(RuntimeMetadataRejected("min-proof-bytes", "must be positive"))
     if (maxBytes < minBytes)
       return Left(RuntimeMetadataRejected("max-proof-bytes", "must be >= min-proof-bytes"))
-    val maxChunkCount = (maxBytes.toLong + MaxProofChunkBytes - 1L) / MaxProofChunkBytes
-    if (maxChunkCount > MaxProofChunkBytes.toLong)
-      return Left(RuntimeMetadataRejected("max-proof-bytes", "exceeds representable chunk count"))
 
     Right(new ProfileEntry(
       profileId.clone(),

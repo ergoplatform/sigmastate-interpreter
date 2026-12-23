@@ -2,6 +2,7 @@ package org.ergoplatform.sdk
 
 import org.ergoplatform.ErgoAddressEncoder.{MainnetNetworkPrefix, NetworkPrefix}
 import org.ergoplatform.sdk.wallet.secrets.ExtendedSecretKey
+import sigma.eval.StarkVerificationCapability
 import sigmastate.crypto.DLogProtocol.DLogProverInput
 import sigmastate.crypto.{DLogProtocol, DiffieHellmanTupleProverInput}
 import sigma.GroupElement
@@ -24,6 +25,8 @@ class ProverBuilder(parameters: BlockchainParameters, networkPrefix: NetworkPref
 
   private val _dhtSecrets = ArrayBuffer.empty[DiffieHellmanTupleProverInput]
   private val _dLogSecrets = ArrayBuffer.empty[DLogProverInput]
+  private var _starkVerificationCapability: StarkVerificationCapability =
+    StarkVerificationCapability.Unavailable
 
   /** Sets the mnemonic phrase and password for the prover.
     *
@@ -80,6 +83,21 @@ class ProverBuilder(parameters: BlockchainParameters, networkPrefix: NetworkPref
     this
   }
 
+  /** Configures the STARK verification capability snapshot used during v4+ reduction. */
+  def withStarkVerificationCapability(
+      capability: StarkVerificationCapability): ProverBuilder = {
+    require(capability != null, "starkVerificationCapability must not be null")
+    capability match {
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"ProverBuilder requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
+    _starkVerificationCapability = capability
+    this
+  }
+
   /** Constructs a `Prover` with the specified secrets.
     *
     * @return a new Prover instance
@@ -89,7 +107,9 @@ class ProverBuilder(parameters: BlockchainParameters, networkPrefix: NetworkPref
     val interpreter = new AppkitProvingInterpreter(
       secretKeys,
       _dLogSecrets.toIndexedSeq,
-      _dhtSecrets.toIndexedSeq, parameters)
+      _dhtSecrets.toIndexedSeq,
+      parameters,
+      _starkVerificationCapability)
     new SigmaProver(interpreter, networkPrefix)
   }
 }
