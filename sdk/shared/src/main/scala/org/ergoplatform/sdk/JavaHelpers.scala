@@ -6,7 +6,7 @@ import org.ergoplatform._
 import org.ergoplatform.sdk.Extensions.{CollBuilderOps, PairCollOps}
 import org.ergoplatform.sdk.JavaHelpers.{TokenColl, TokenIdRType}
 import org.ergoplatform.sdk.wallet.secrets.{DerivationPath, ExtendedSecretKey}
-import org.ergoplatform.sdk.wallet.{Constants, TokensMap}
+import org.ergoplatform.sdk.wallet.{AssetUtils, Constants, TokensMap}
 import org.ergoplatform.settings.ErgoAlgos
 import scorex.crypto.authds.ADKey
 import scorex.util.encode.Base16
@@ -75,7 +75,8 @@ object SdkIsos extends LowPriorityIsos {
         val lhm = new mutable.LinkedHashMap[ModifierId, Long]()
         a.foreach { et =>
           val t = isoErgoTokenToPair.to(et)
-          lhm += bytesToId(t._1.toArray) -> t._2
+          // the same token can be listed more than once
+          AssetUtils.mergeAssetsMut(lhm, Map(bytesToId(t._1.toArray) -> t._2))
         }
         lhm
       }
