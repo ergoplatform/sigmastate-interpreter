@@ -260,7 +260,12 @@ class SigmaTyper(val builder: SigmaBuilder,
       newSel.tpe match {
         case genFunTpe @ SFunc(argTypes, _, _) =>
           // If it's a function then the application has type of that function's return type.
-          val newObj = assignType(env, obj)
+          // `obj` is already typed as part of `newSel`, typing it again here would
+          // double the work for each call in a chain like `xs.filter(f).slice(0, n)`
+          val newObj = newSel match {
+            case Select(typedObj, _, _) => typedObj
+            case _ => assignType(env, obj)
+          }
           val newArgTypes = newArgs.map(_.tpe)
           unifyTypeLists(argTypes, newArgTypes) match {
             case Some(subst) =>
