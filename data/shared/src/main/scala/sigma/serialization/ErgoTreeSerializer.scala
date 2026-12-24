@@ -141,95 +141,101 @@ class ErgoTreeSerializer {
   private[sigma] def deserializeErgoTree(r: SigmaByteReader, maxTreeSizeBytes: Int, checkType: Boolean): ErgoTree = {
     val startPos = r.position
     val previousPositionLimit = r.positionLimit
-    r.positionLimit = r.position + maxTreeSizeBytes
-    val (h, sizeOpt) = deserializeHeaderAndSize(r)
-    val bodyPos = r.position
-    val treeEndOpt = sizeOpt.map { treeSize =>
-      val treeEnd = bodyPos.toLong + treeSize.toLong
-      if (treeSize < 0 || treeEnd > Int.MaxValue) {
-        throw SerializerException(s"Invalid declared ErgoTree size: $treeSize")
+    try {
+      r.positionLimit = r.position + maxTreeSizeBytes
+      val (h, sizeOpt) = deserializeHeaderAndSize(r)
+      val bodyPos = r.position
+      val treeEndOpt = sizeOpt.map { treeSize =>
+        val treeEnd = bodyPos.toLong + treeSize.toLong
+        if (treeSize < 0 || treeEnd > Int.MaxValue) {
+          throw SerializerException(s"Invalid declared ErgoTree size: $treeSize")
+        }
+        treeEnd.toInt
       }
-      treeEnd.toInt
-    }
-    treeEndOpt.foreach { treeEnd =>
-      r.positionLimit = Math.min(r.positionLimit, treeEnd)
-    }
+      treeEndOpt.foreach { treeEnd =>
+        r.positionLimit = Math.min(r.positionLimit, treeEnd)
+      }
 
-    val treeVersion = getVersion(h)
-    // Unlike serialization, during deserialization activated script version is used
-    val scriptVersion = VersionContext.current.activatedVersion
+      val treeVersion = getVersion(h)
+      // Unlike serialization, during deserialization activated script version is used
+      val scriptVersion = VersionContext.current.activatedVersion
 
-    val tree = try {
-      try { // nested try-catch to intercept size limit exceptions and rethrow them as ValidationExceptions
-        VersionContext.withVersions(scriptVersion, treeVersion) {
-          val cs = deserializeConstants(h, r)
-          val previousConstantStore = r.constantStore
-          // reader with constant store attached is required (to get tpe for a constant placeholder)
-          r.constantStore = new ConstantStore(cs)
+      val tree = try {
+        try { // nested try-catch to intercept size limit exceptions and rethrow them as ValidationExceptions
+          VersionContext.withVersions(scriptVersion, treeVersion) {
+            val cs = deserializeConstants(h, r)
+            val previousConstantStore = r.constantStore
+            // reader with constant store attached is required (to get tpe for a constant placeholder)
+            r.constantStore = new ConstantStore(cs)
 
-          val wasDeserialize_saved = r.wasDeserialize
-          r.wasDeserialize = false
+            val wasDeserialize_saved = r.wasDeserialize
+            r.wasDeserialize = false
 
-          val wasUsingBlockchainContext_saved = r.wasUsingBlockchainContext
-          r.wasUsingBlockchainContext = false
+            val wasUsingBlockchainContext_saved = r.wasUsingBlockchainContext
+            r.wasUsingBlockchainContext = false
 
-          val root = ValueSerializer.deserialize(r)
-          treeEndOpt.foreach { treeEnd =>
-            if (r.position != treeEnd) {
-              throw SerializerException(
-                s"ErgoTree parsed size (${r.position - bodyPos}) does not match declared size " +
-                  s"(${treeEnd - bodyPos})")
+            val root = ValueSerializer.deserialize(r)
+            treeEndOpt.foreach { treeEnd =>
+              if (r.position != treeEnd) {
+                throw SerializerException(
+                  s"ErgoTree parsed size (${r.position - bodyPos}) does not match declared size " +
+                    s"(${treeEnd - bodyPos})")
+              }
             }
+            val hasDeserialize = r.wasDeserialize // == true if there was deserialization node
+            r.wasDeserialize = wasDeserialize_saved
+
+            val isUsingBlockchainContext = r.wasUsingBlockchainContext // == true if there was a node using the blockchain context
+            r.wasUsingBlockchainContext = wasUsingBlockchainContext_saved
+
+            if (checkType) {
+              CheckDeserializedScriptIsSigmaProp(root)
+            }
+
+            r.constantStore = previousConstantStore
+            // now we know the end position of propositionBytes, read them all at once into array
+            val treeSize = r.position - startPos
+            r.position = startPos
+            val propositionBytes = r.getBytes(treeSize)
+
+            new ErgoTree(
+              h, cs, Right(root.asSigmaProp),
+              propositionBytes, Some(hasDeserialize), Some(isUsingBlockchainContext))
           }
-          val hasDeserialize = r.wasDeserialize // == true if there was deserialization node
-          r.wasDeserialize = wasDeserialize_saved
-
-          val isUsingBlockchainContext = r.wasUsingBlockchainContext // == true if there was a node using the blockchain context
-          r.wasUsingBlockchainContext = wasUsingBlockchainContext_saved
-
-          if (checkType) {
-            CheckDeserializedScriptIsSigmaProp(root)
-          }
-
-          r.constantStore = previousConstantStore
-          // now we know the end position of propositionBytes, read them all at once into array
-          val treeSize = r.position - startPos
-          r.position = startPos
-          val propositionBytes = r.getBytes(treeSize)
-
-          new ErgoTree(
-            h, cs, Right(root.asSigmaProp),
-            propositionBytes, Some(hasDeserialize), Some(isUsingBlockchainContext))
+        }
+        catch {
+          case e: ReaderPositionLimitExceeded =>
+            CheckPositionLimit.throwValidationException(e)
+          case iae: IllegalArgumentException =>
+            throw SerializerException(
+              s"Tree version ($treeVersion) is above activated script version ($scriptVersion)", Some(iae))
         }
       }
       catch {
-        case e: ReaderPositionLimitExceeded =>
-          CheckPositionLimit.throwValidationException(e)
-        case iae: IllegalArgumentException =>
-          throw SerializerException(
-            s"Tree version ($treeVersion) is above activated script version ($scriptVersion)", Some(iae))
+        case ve: ValidationException if treeEndOpt.exists(treeEnd => r.position > treeEnd) =>
+          throw SerializerException("ErgoTree exceeds declared size", Some(ve))
+        case ve: ValidationException =>
+          sizeOpt match {
+            case Some(treeSize) =>
+              val numBytes = bodyPos - startPos + treeSize
+              r.position = startPos
+              val bytes = r.getBytes(numBytes)
+              new ErgoTree(ErgoTree.DefaultHeader, EmptyConstants, Left(UnparsedErgoTree(bytes, ve)), bytes, None, None)
+            case None =>
+              throw SerializerException(
+                s"Cannot handle ValidationException, ErgoTree serialized without size bit.",
+                Some(ve))
+          }
       }
-    }
-    catch {
-      case ve: ValidationException if treeEndOpt.exists(treeEnd => r.position > treeEnd) =>
-        throw SerializerException("ErgoTree exceeds declared size", Some(ve))
-      case ve: ValidationException =>
-        sizeOpt match {
-          case Some(treeSize) =>
-            val numBytes = bodyPos - startPos + treeSize
-            r.position = startPos
-            val bytes = r.getBytes(numBytes)
-            new ErgoTree(ErgoTree.DefaultHeader, EmptyConstants, Left(UnparsedErgoTree(bytes, ve)), bytes, None, None)
-          case None =>
-            throw SerializerException(
-              s"Cannot handle ValidationException, ErgoTree serialized without size bit.",
-              Some(ve))
-        }
-    }
-    finally {
+      finally {
+        r.positionLimit = previousPositionLimit
+      }
+      tree
+    } catch {
+      case t: Throwable => throw t
+    } finally {
       r.positionLimit = previousPositionLimit
     }
-    tree
   }
 
   /** Deserialize `header` and optional `size` slots only. */

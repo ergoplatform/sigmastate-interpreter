@@ -1,7 +1,7 @@
 package sigma.serialization
 
 import org.ergoplatform.{ErgoBox, ErgoBoxCandidate}
-import org.ergoplatform.validation.ValidationRules.CheckDeserializedScriptIsSigmaProp
+import org.ergoplatform.validation.ValidationRules.{CheckDeserializedScriptIsSigmaProp, CheckHeaderSizeBit}
 import sigma.{Colls, SigmaProp, VersionContext}
 import sigma.ast._
 import sigma.ast.syntax.SigmaPropValue
@@ -199,6 +199,117 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
         }
       )
     }
+  }
+
+  property("invalid declared size restores reader's positionLimit") {
+    val writer = SigmaSerializer.startWriter()
+    writer.put(0x09)
+    writer.putUInt(Int.MaxValue.toLong + 1)
+    val r = SigmaSerializer.startReader(writer.toBytes)
+    r.positionLimit = 17
+    assertExceptionThrown(
+      DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize),
+      {
+        case _: SerializerException => true
+        case _ => false
+      }
+    )
+    r.positionLimit shouldBe 17
+  }
+
+  property("box parsing restores reader's positionLimit after an invalid tree") {
+    val writer = SigmaSerializer.startWriter()
+    writer.putULong(1000000000L)
+    writer.put(0x09)
+    writer.putUInt(Int.MaxValue.toLong + 1)
+    val r = SigmaSerializer.startReader(writer.toBytes)
+    val previousLimit = r.positionLimit
+    assertExceptionThrown(
+      ErgoBoxCandidate.serializer.parse(r),
+      {
+        case _: SerializerException => true
+        case _ => false
+      }
+    )
+    r.positionLimit shouldBe previousLimit
+  }
+
+  property("early header validation restores reader's positionLimit") {
+    val r = SigmaSerializer.startReader(Array[Byte](0x01))
+    r.positionLimit = 17
+    assertExceptionThrown(
+      DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize),
+      {
+        case ve: ValidationException => ve.rule == CheckHeaderSizeBit
+        case _ => false
+      }
+    )
+    r.positionLimit shouldBe 17
+  }
+
+  property("invalid token digest index restores reader's positionLimit") {
+    val tree = mkTestErgoTree(EQ(Plus(10, 20), IntConstant(30)).toSigmaProp)
+    val writer = SigmaSerializer.startWriter()
+    writer.putULong(1000000000L)
+    writer.putBytes(DefaultSerializer.serializeErgoTree(tree))
+    writer.putUInt(1)
+    writer.putUByte(1)
+    writer.putUInt(1)
+    val r = SigmaSerializer.startReader(writer.toBytes)
+    val previousLimit = r.positionLimit
+    val tokenId = Digest32Coll @@ Colls.fromArray(Array.fill[Byte](32)(0x01))
+    assertExceptionThrown(
+      ErgoBoxCandidate.serializer.parseBodyWithIndexedDigests(Array(tokenId), r),
+      {
+        case _: RuntimeException => true
+        case _ => false
+      }
+    )
+    r.positionLimit shouldBe previousLimit
+  }
+
+  property("invalid register type restores reader's positionLimit") {
+    val tree = mkTestErgoTree(EQ(Plus(10, 20), IntConstant(30)).toSigmaProp)
+    val writer = SigmaSerializer.startWriter()
+    writer.putULong(1000000000L)
+    writer.putBytes(DefaultSerializer.serializeErgoTree(tree))
+    writer.putUInt(1)
+    writer.putUByte(0)
+    writer.putUByte(1)
+    VersionContext.withVersions(3, 3) {
+      writer.putValue(UnsignedBigIntConstant(new BigInteger("2")))
+    }
+    val r = SigmaSerializer.startReader(writer.toBytes)
+    val previousLimit = r.positionLimit
+    VersionContext.withVersions(3, 3) {
+      assertExceptionThrown(
+        ErgoBoxCandidate.serializer.parse(r),
+        {
+          case _: ValidationException => true
+          case _ => false
+        }
+      )
+    }
+    r.positionLimit shouldBe previousLimit
+  }
+
+  property("reader remains usable after invalid declared size") {
+    val expected = mkTestErgoTree(EQ(Plus(10, 20), IntConstant(30)).toSigmaProp)
+    val writer = SigmaSerializer.startWriter()
+    writer.put(0x09)
+    writer.putUInt(Int.MaxValue.toLong + 1)
+    writer.putBytes(DefaultSerializer.serializeErgoTree(expected))
+    val r = SigmaSerializer.startReader(writer.toBytes)
+    r.positionLimit = 10000
+    assertExceptionThrown(
+      DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize),
+      {
+        case _: SerializerException => true
+        case _ => false
+      }
+    )
+    DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize) shouldEqual expected
+    r.positionLimit shouldBe 10000
   }
 
   property("max ergo tree byte size check") {
