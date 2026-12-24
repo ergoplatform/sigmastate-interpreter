@@ -18,7 +18,7 @@ import sigma.eval.SigmaDsl
 import sigma.interpreter.{ContextExtension, ProverResult}
 import sigma.serialization.{ErgoTreeSerializer, ValueSerializer}
 import sigma.validation.SigmaValidationSettings
-import sigma.{AnyValue, Coll, Colls, Header, PreHeader, SigmaException}
+import sigma.{AnyValue, Coll, Colls, Header, PreHeader, SigmaException, VersionContext}
 import sigmastate.eval.{CPreHeader, _}
 
 import java.math.BigInteger
@@ -26,6 +26,11 @@ import scala.collection.mutable
 import scala.util.Try
 
 trait JsonCodecs {
+
+  private def withMaxSupportedVersion[T](block: => T): T = {
+    val version = VersionContext.MaxSupportedScriptVersion
+    VersionContext.withVersions(version, version)(block)
+  }
 
   def fromTry[T](tryResult: Try[T])(implicit cursor: ACursor): Either[DecodingFailure, T] = {
     tryResult.fold(e => Left(DecodingFailure(e.toString, cursor.history)), Right.apply)
@@ -302,8 +307,10 @@ trait JsonCodecs {
   })
 
   def decodeErgoTree[T](transform: ErgoTree => T): Decoder[T] = Decoder.instance({ implicit cursor: ACursor =>
-    cursor.as[Array[Byte]] flatMap { bytes =>
-      fromThrows(transform(ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(bytes)))
+    withMaxSupportedVersion {
+      cursor.as[Array[Byte]] flatMap { bytes =>
+        fromThrows(transform(ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(bytes)))
+      }
     }
   })
 
@@ -336,23 +343,25 @@ trait JsonCodecs {
   })
 
   implicit val ergoBoxDecoder: Decoder[ErgoBox] = Decoder.instance({ cursor =>
-    for {
-      value <- cursor.downField("value").as[Long]
-      ergoTreeBytes <- cursor.downField("ergoTree").as[Array[Byte]]
-      additionalTokens <- cursor.downField("assets").as(Decoder.decodeSeq(assetDecoder))
-      creationHeight <- cursor.downField("creationHeight").as[Int]
-      additionalRegisters <- cursor.downField("additionalRegisters").as(registersDecoder)
-      transactionId <- cursor.downField("transactionId").as[ModifierId]
-      index <- cursor.downField("index").as[Short]
-    } yield new ErgoBox(
-      value = value,
-      ergoTree = ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(ergoTreeBytes),
-      additionalTokens = additionalTokens.toColl,
-      additionalRegisters = additionalRegisters,
-      transactionId = transactionId,
-      index = index,
-      creationHeight = creationHeight
-    )
+    withMaxSupportedVersion {
+      for {
+        value <- cursor.downField("value").as[Long]
+        ergoTreeBytes <- cursor.downField("ergoTree").as[Array[Byte]]
+        additionalTokens <- cursor.downField("assets").as(Decoder.decodeSeq(assetDecoder))
+        creationHeight <- cursor.downField("creationHeight").as[Int]
+        additionalRegisters <- cursor.downField("additionalRegisters").as(registersDecoder)
+        transactionId <- cursor.downField("transactionId").as[ModifierId]
+        index <- cursor.downField("index").as[Short]
+      } yield new ErgoBox(
+        value = value,
+        ergoTree = ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(ergoTreeBytes),
+        additionalTokens = additionalTokens.toColl,
+        additionalRegisters = additionalRegisters,
+        transactionId = transactionId,
+        index = index,
+        creationHeight = creationHeight
+      )
+    }
   })
 
   implicit val ergoBoxCandidateEncoder: Encoder[ErgoBoxCandidate] = Encoder.instance({ box =>
@@ -366,19 +375,21 @@ trait JsonCodecs {
   })
 
   implicit val ergoBoxCandidateDecoder: Decoder[ErgoBoxCandidate] = Decoder.instance({ cursor =>
-    for {
-      value <- cursor.downField("value").as[Long]
-      ergoTreeBytes <- cursor.downField("ergoTree").as[Array[Byte]]
-      additionalTokens <- cursor.downField("assets").as(Decoder.decodeSeq(assetDecoder))
-      creationHeight <- cursor.downField("creationHeight").as[Int]
-      additionalRegisters <- cursor.downField("additionalRegisters").as(registersDecoder)
-    } yield new ErgoBoxCandidate(
-      value = value,
-      ergoTree = ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(ergoTreeBytes),
-      creationHeight = creationHeight,
-      additionalTokens = additionalTokens.toColl,
-      additionalRegisters = additionalRegisters
-    )
+    withMaxSupportedVersion {
+      for {
+        value <- cursor.downField("value").as[Long]
+        ergoTreeBytes <- cursor.downField("ergoTree").as[Array[Byte]]
+        additionalTokens <- cursor.downField("assets").as(Decoder.decodeSeq(assetDecoder))
+        creationHeight <- cursor.downField("creationHeight").as[Int]
+        additionalRegisters <- cursor.downField("additionalRegisters").as(registersDecoder)
+      } yield new ErgoBoxCandidate(
+        value = value,
+        ergoTree = ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(ergoTreeBytes),
+        creationHeight = creationHeight,
+        additionalTokens = additionalTokens.toColl,
+        additionalRegisters = additionalRegisters
+      )
+    }
   })
 
   implicit val ergoLikeTransactionEncoder: Encoder[ErgoLikeTransaction] = Encoder.instance({ tx =>

@@ -1,11 +1,11 @@
 package sigma.serialization
 
-import org.ergoplatform.ErgoBox
+import org.ergoplatform.{ErgoBox, ErgoBoxCandidate}
 import org.ergoplatform.validation.ValidationRules.CheckDeserializedScriptIsSigmaProp
-import sigma.{SigmaProp, VersionContext}
+import sigma.{Colls, SigmaProp, VersionContext}
 import sigma.ast._
 import sigma.ast.syntax.SigmaPropValue
-import sigma.data.CBigInt
+import sigma.data.{CBigInt, Digest32Coll}
 import sigma.util.Extensions.SigmaPropOps
 import sigma.validation.ValidationException
 import ErgoTree.EmptyConstants
@@ -135,6 +135,69 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
       val bytes = DefaultSerializer.serializeErgoTree(tree)
       val deserializedTree = DefaultSerializer.deserializeErgoTree(bytes)
       deserializedTree shouldEqual tree
+    }
+  }
+
+  property("size flag rejects tree parsing beyond declared body") {
+    val creationHeight = 1944319
+    val realTokenId = Digest32Coll @@ Colls.fromArray(
+      Base16.decode("9a0e22d7239b1b32fe9c8a5d9ffdd6983c43859b4854ddd88852e03a75a1e381").get)
+    val fakeTokenId = Array.fill[Byte](32)(0xaa.toByte)
+    val rawTree = Array[Byte](0x09, 0x04, 0xd1.toByte, 0x94.toByte, 0x0e, 0x05)
+
+    val forgedTailWriter = SigmaSerializer.startWriter()
+    forgedTailWriter.putUInt(creationHeight)
+    forgedTailWriter.putUByte(1)
+    forgedTailWriter.putBytes(fakeTokenId)
+    forgedTailWriter.putULong(Long.MaxValue)
+    forgedTailWriter.putUByte(0)
+
+    val candidateWriter = SigmaSerializer.startWriter()
+    candidateWriter.putULong(1000000000L)
+    candidateWriter.putBytes(rawTree)
+    candidateWriter.putUInt(creationHeight)
+    candidateWriter.putUByte(1)
+    candidateWriter.putUInt(0)
+    candidateWriter.putULong(250L)
+    candidateWriter.putUByte(1)
+    candidateWriter.putValue(ByteArrayConstant(Colls.fromArray(forgedTailWriter.toBytes)))
+
+    assertExceptionThrown(
+      VersionContext.withVersions(3, 3) {
+        val reader = SigmaSerializer.startReader(candidateWriter.toBytes)
+        ErgoBoxCandidate.serializer.parseBodyWithIndexedDigests(Array(realTokenId), reader)
+      },
+      {
+        case se: SerializerException => se.message.contains("declared size")
+        case _ => false
+      }
+    )
+  }
+
+  property("size flag rejects unread bytes after parsed tree") {
+    VersionContext.withVersions(3, 3) {
+      val tree = ErgoTree.withSegregation(
+        ErgoTree.setSizeBit(ErgoTree.ZeroHeader),
+        EQ(IntConstant(10), IntConstant(20)).toSigmaProp)
+      val serialized = DefaultSerializer.serializeErgoTree(tree)
+      val reader = SigmaSerializer.startReader(serialized)
+      val header = reader.getByte()
+      val bodySize = reader.getUInt()
+      val body = reader.getBytes(bodySize.toInt)
+
+      val malformedWriter = SigmaSerializer.startWriter()
+      malformedWriter.put(header)
+      malformedWriter.putUInt(bodySize + 1)
+      malformedWriter.putBytes(body)
+      malformedWriter.put(0)
+
+      assertExceptionThrown(
+        DefaultSerializer.deserializeErgoTree(malformedWriter.toBytes),
+        {
+          case se: SerializerException => se.message.contains("does not match declared size")
+          case _ => false
+        }
+      )
     }
   }
 

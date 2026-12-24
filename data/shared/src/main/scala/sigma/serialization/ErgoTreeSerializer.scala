@@ -144,6 +144,16 @@ class ErgoTreeSerializer {
     r.positionLimit = r.position + maxTreeSizeBytes
     val (h, sizeOpt) = deserializeHeaderAndSize(r)
     val bodyPos = r.position
+    val treeEndOpt = sizeOpt.map { treeSize =>
+      val treeEnd = bodyPos.toLong + treeSize.toLong
+      if (treeSize < 0 || treeEnd > Int.MaxValue) {
+        throw SerializerException(s"Invalid declared ErgoTree size: $treeSize")
+      }
+      treeEnd.toInt
+    }
+    treeEndOpt.foreach { treeEnd =>
+      r.positionLimit = Math.min(r.positionLimit, treeEnd)
+    }
 
     val treeVersion = getVersion(h)
     // Unlike serialization, during deserialization activated script version is used
@@ -164,6 +174,13 @@ class ErgoTreeSerializer {
           r.wasUsingBlockchainContext = false
 
           val root = ValueSerializer.deserialize(r)
+          treeEndOpt.foreach { treeEnd =>
+            if (r.position != treeEnd) {
+              throw SerializerException(
+                s"ErgoTree parsed size (${r.position - bodyPos}) does not match declared size " +
+                  s"(${treeEnd - bodyPos})")
+            }
+          }
           val hasDeserialize = r.wasDeserialize // == true if there was deserialization node
           r.wasDeserialize = wasDeserialize_saved
 
@@ -194,6 +211,8 @@ class ErgoTreeSerializer {
       }
     }
     catch {
+      case ve: ValidationException if treeEndOpt.exists(treeEnd => r.position > treeEnd) =>
+        throw SerializerException("ErgoTree exceeds declared size", Some(ve))
       case ve: ValidationException =>
         sizeOpt match {
           case Some(treeSize) =>
@@ -219,18 +238,6 @@ class ErgoTreeSerializer {
     CheckHeaderSizeBit(header)
     val sizeOpt = if (ErgoTree.hasSize(header)) {
       val size = r.getUInt().toInt
-      // Note, when size < 0 as a result of Int overflow nothing happens here and later
-      // when deserialization proceeds normally as sizeOpt is not used on this pass.
-      // However, when ValidationException is thrown in deserializeErgoTree this negative
-      // tree size value will be used in
-      // val val numBytes = bodyPos - startPos + treeSize
-      //            r.position = startPos
-      //            val bytes = r.getBytes(numBytes) = bodyPos - startPos + treeSize
-      // val bytes = r.getBytes(numBytes)
-      // If numBytes < 0 then it throws on getBytes and the whole deserialization fails
-      // On the other hand if numBytes >= 0 then UnparsedErgoTree will be created.
-      // The Reader however will be in some unpredictable state, as not all ErgoTree bytes
-      // are consumed.
       Some(size)
     } else
       None
