@@ -121,6 +121,14 @@ class IsosSpec extends IsosSpecBase with sdk.generators.ObjectGenerators {
     }
   }
 
+  property("Iso.isoAmount rejects amounts outside of the Long range") {
+    val amounts = Seq("9223372036854775808", "-9223372036854775809", "18446744073709551621")
+    amounts.foreach { amount =>
+      an[NumberFormatException] should be thrownBy DataIsos.isoAmount.to(amount)
+      an[NumberFormatException] should be thrownBy DataIsos.isoAmount.to(js.BigInt(amount))
+    }
+  }
+
   property("Iso.isoToken") {
     forAll(tokenIdGen, Arbitrary.arbLong.arbitrary) { (id: TokenId, amount: Long) =>
       roundtrip(DataIsos.isoToken)((id, amount))
