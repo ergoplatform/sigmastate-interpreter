@@ -18,6 +18,9 @@ import sigmastate.helpers.CompilerTestingCommons
 import sigma.serialization.ErgoTreeSerializer.DefaultSerializer
 
 import java.math.BigInteger
+import java.security.MessageDigest
+import scala.collection.mutable.ArrayBuffer
+import scala.util.{Random, Try}
 
 class ErgoTreeSerializerSpecification extends SerializationSpecification
   with CompilerTestingCommons with CompilerCrossVersionProps {
@@ -138,6 +141,25 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
     }
   }
 
+  property("100000 deterministic tree vectors preserve the accepted set") {
+    val random = new Random(42)
+    val accepted = ArrayBuffer.empty[String]
+    var rejected = 0
+    (1 to 100000).foreach { _ =>
+      val bytes = Array.fill[Byte](random.nextInt(301))(random.nextInt(256).toByte)
+      val outcome = VersionContext.withVersions(3, 3) {
+        Try(DefaultSerializer.deserializeErgoTree(bytes))
+      }
+      if (outcome.isSuccess) accepted += Base16.encode(bytes) else rejected += 1
+    }
+
+    accepted.size shouldBe 6673
+    rejected shouldBe 93327
+    val digest = MessageDigest.getInstance("SHA-256")
+      .digest(accepted.sorted.mkString("\n").getBytes("UTF-8"))
+    Base16.encode(digest) shouldBe "338011cf4381641b2b5dd3d9396b16dee06473cc97bdc0bef740aad4eac2c9be"
+  }
+
   property("size flag rejects tree parsing beyond declared body") {
     val creationHeight = 1944319
     val realTokenId = Digest32Coll @@ Colls.fromArray(
@@ -199,6 +221,55 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
         }
       )
     }
+  }
+
+  property("oversized tuple type fails with SerializerException") {
+    val n = 128
+    val body = Array[Byte](0x60, n.toByte) ++
+      Array.fill[Byte](n - 1)(0x04) ++ Array[Byte](0x07) ++
+      Array.fill[Byte](n - 1)(0x02) ++ Array[Byte](0x02) ++ Array.fill[Byte](32)(0xff.toByte)
+    val writer = SigmaSerializer.startWriter()
+    writer.put(0x08)
+    writer.putUInt(body.length)
+    writer.putBytes(body)
+
+    assertExceptionThrown(
+      VersionContext.withVersions(3, 3) {
+        DefaultSerializer.deserializeErgoTree(writer.toBytes)
+      },
+      {
+        case se: SerializerException => se.message.contains("expanded size 129")
+        case _ => false
+      }
+    )
+  }
+
+  property("historical invalid sigma prop tree keeps its declared bytes") {
+    val bytes = Base16.decode("cd07021a8e6f59fd4a").get
+    val parsed = VersionContext.withVersions(1, 1) {
+      DefaultSerializer.deserializeErgoTree(bytes)
+    }
+    parsed.root.isLeft shouldBe true
+    parsed.bytes shouldEqual bytes
+    DefaultSerializer.serializeErgoTree(parsed) shouldEqual bytes
+  }
+
+  property("historical invalid sigma prop tree preserves following box fields") {
+    val writer = SigmaSerializer.startWriter()
+    writer.putULong(1000000L)
+    writer.putBytes(Base16.decode("cd07021a8e6f59fd4a").get)
+    writer.putUInt(545682)
+    writer.putUByte(0)
+    writer.putUByte(0)
+    val bytes = writer.toBytes
+    val reader = SigmaSerializer.startReader(bytes)
+    val candidate = VersionContext.withVersions(1, 1) {
+      ErgoBoxCandidate.serializer.parse(reader)
+    }
+    candidate.ergoTree.root.isLeft shouldBe true
+    candidate.creationHeight shouldBe 545682
+    reader.remaining shouldBe 0
+    ErgoBoxCandidate.serializer.toBytes(candidate) shouldEqual bytes
   }
 
   property("invalid declared size restores reader's positionLimit") {

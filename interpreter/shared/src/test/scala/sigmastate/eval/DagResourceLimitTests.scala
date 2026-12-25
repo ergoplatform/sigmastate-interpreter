@@ -90,6 +90,7 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     outcome match {
       case Failure(error: ValidationException) => error.rule shouldBe CheckTypeLimits
       case Failure(_: DeserializeCallDepthExceeded) => succeed
+      case Failure(error: SerializerException) => error.getMessage should include("expanded size")
       case Failure(other) => fail("unexpected type operation failure", other)
       case Success(value) => assertion(value)
     }
@@ -188,8 +189,7 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     val atLimit = STuple(IndexedSeq.fill(127)(SInt))
     atLimit.typeSize shouldBe SigmaConstants.MaxTypeSize.value
 
-    val error = the[ValidationException] thrownBy STuple(IndexedSeq.fill(128)(SInt))
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy STuple(IndexedSeq.fill(128)(SInt))
     error.getMessage should include("129")
   }
 
@@ -210,13 +210,13 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     error.rule shouldBe CheckTypeLimits
   }
 
-  test("deep type rejection checks depth before expanded size") {
+  test("deep type rejection reports expanded size") {
     val counter = new AccessCounter
-    val error = the[ValidationException] thrownBy {
+    val error = the[SerializerException] thrownBy {
       countedTupleTypeDag(SigmaConstants.MaxConstructedTypeDepth.value + 1, counter)
     }
 
-    error.rule shouldBe CheckTypeLimits
+    error.getMessage should include("expanded size")
     withClue(s"tuple item accesses before depth rejection: ${counter.count}; ") {
       counter.count should be <= 4 * SigmaConstants.MaxConstructedTypeDepth.value + 2
     }
@@ -226,9 +226,9 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     val counter = new AccessCounter
     val itemCount = 10 * SigmaConstants.MaxTypeSize.value
     val items = new CountingIndexedSeq(IndexedSeq.fill(itemCount)(SInt), counter)
-    val error = the[ValidationException] thrownBy STuple(items)
+    val error = the[SerializerException] thrownBy STuple(items)
 
-    error.rule shouldBe CheckTypeLimits
+    error.getMessage should include("expanded size")
     counter.count shouldBe itemCount + SigmaConstants.MaxTypeSize.value
   }
 

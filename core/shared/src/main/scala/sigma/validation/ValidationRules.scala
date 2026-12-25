@@ -227,10 +227,8 @@ object ValidationRules {
       }
       val size = tpe.typeSize
       if (size > SigmaConstants.MaxTypeSize.value) {
-        throwValidationException(
-          new SerializerException(
-            s"Type descriptor expanded size $size exceeds limit ${SigmaConstants.MaxTypeSize.value}"),
-          Array[Any](depth, size))
+        throw new SerializerException(
+          s"Type descriptor expanded size $size exceeds limit ${SigmaConstants.MaxTypeSize.value}")
       }
     }
   }

@@ -14,8 +14,6 @@ import sigma.Extensions.ArrayOps
 import sigma.crypto.EcPointType
 import sigma.eval.SigmaDsl
 import sigma.util.Extensions.{BigIntegerOps, EcpOps, SigmaBooleanOps}
-import sigma.validation.ValidationRules.CheckTypeLimits
-import sigma.validation.ValidationException
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
 import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
 import sigmastate.utils.Helpers
@@ -172,7 +170,7 @@ class DataSerializerSpecification extends SerializationSpecification {
         val w = SigmaSerializer.startWriter()
         DataSerializer.serialize(tup.asWrappedType, STuple(Array.fill(len)(SInt)), w)
       },
-      { case ValidationException(_, CheckTypeLimits, _, _) => true
+      { case se: SerializerException => se.message.contains("expanded size")
         case _ => false
       })
 
