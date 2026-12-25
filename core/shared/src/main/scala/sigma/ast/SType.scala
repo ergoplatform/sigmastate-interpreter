@@ -5,6 +5,7 @@ import sigma.ast.SCollection.SByteArray
 import sigma.ast.SType.TypeCode
 import sigma.data.OverloadHack.Overloaded1
 import sigma.data.{CBigInt, CUnsignedBigInt, Nullable, SigmaConstants}
+import sigma.validation.ValidationRules.CheckTypeLimits
 import sigma.reflection.{RClass, RMethod, ReflectionData}
 import sigma.util.Extensions.{IntOps, LongOps, ShortOps}
 import sigma.{AvlTree, BigInt, Box, Coll, Context, Evaluation, GroupElement, Header, PreHeader, SigmaDslBuilder, SigmaProp, UnsignedBigInt, VersionContext}
@@ -29,6 +30,12 @@ trait SigmaNode extends Product
   * Collection of non-primitive type is serialized as (CollectionTypeCode, serialize(elementType))
   * */
 sealed trait SType extends SigmaNode {
+  /** Nesting depth of this type descriptor. */
+  def typeDepth: Int = 0
+
+  /** Expanded type size, computed only until the first value above MaxTypeSize. */
+  def typeSize: Long = 1L
+
   /** The underlying Scala type of data values described by this type descriptor.
     * E.g. scala.Int for SInt descriptor.
     */
@@ -101,6 +108,20 @@ object SType {
 
   /** Immutable empty IndexedSeq, can be used to avoid repeated allocations. */
   val EmptySeq: IndexedSeq[SType] = EmptyArray
+
+  /** Computes expanded type size, starting with one node for `this` and adding
+    * children from left to right. Stops at the first sum above `MaxTypeSize`,
+    * so over-limit results are only markers, not exact expanded sizes.
+    */
+  private[ast] def cappedTypeSize(items: Iterable[SType]): Long = {
+    val limit = SigmaConstants.MaxTypeSize.value
+    var size = 1L
+    val iterator = items.iterator
+    while (size <= limit && iterator.hasNext) {
+      size += iterator.next().typeSize
+    }
+    size
+  }
 
   // <= V5 types, see `allPredefTypes` scaladoc below
   private val v5PredefTypes = Array[SType](
@@ -210,23 +231,6 @@ object SType {
     case SPreHeader => x.isInstanceOf[PreHeader]
     case SUnit => x.isInstanceOf[Unit]
     case _ => sys.error(s"Unknown type $tpe")
-  }
-
-  def isAssignableTo(tpe: SType): Boolean = tpe match {
-    case SBoolean => true
-    case SByte => true
-    case SShort => true
-    case SInt => true
-    case SLong => true
-    case SBigInt => true
-    case SString => true
-    case NoType => false
-    case _ => false
-  }
-
-  def getResultType(tpe: SType): SType = tpe match {
-    case SFunc(_, rangeType, _) => rangeType
-    case _ => tpe
   }
 
   implicit class AnyOps(val x: Any) extends AnyVal {
@@ -660,6 +664,13 @@ object SPair {
 case class SFunc(tDom: IndexedSeq[SType],  tRange: SType, tpeParams: Seq[STypeParam] = Nil)
     extends SType with SGenericType
 {
+  private lazy val typeItems: Seq[SType] =
+    tDom ++ Seq(tRange) ++ tpeParams.map(_.ident)
+  override lazy val typeDepth: Int =
+    1 + typeItems.foldLeft(0)((depth, item) => math.max(depth, item.typeDepth))
+  override lazy val typeSize: Long = SType.cappedTypeSize(typeItems)
+  CheckTypeLimits(this)
+
   override type WrappedType = Any => tRange.WrappedType
   override val typeCode = SFunc.FuncTypeCode
   override def toString = {
@@ -706,6 +717,10 @@ object STypeApply {
 /** Type description of optional values. Instances of `Option`
   *  are either constructed by `Some` or by `None` constructors. */
 case class SOption[ElemType <: SType](elemType: ElemType) extends SProduct with SGenericType {
+  override lazy val typeDepth: Int = 1 + elemType.typeDepth
+  override lazy val typeSize: Long = SType.cappedTypeSize(Seq(elemType))
+  CheckTypeLimits(this)
+
   type ElemWrappedType = ElemType#WrappedType
   override type WrappedType = Option[ElemWrappedType]
   override val typeCode: TypeCode = SOption.OptionTypeCode
@@ -764,6 +779,10 @@ trait SCollection[T <: SType] extends SProduct with SGenericType {
 
 /** Descriptor of `Coll[T]` ErgoTree type for some elemType T. */
 case class SCollectionType[T <: SType](elemType: T) extends SCollection[T] {
+  override lazy val typeDepth: Int = 1 + elemType.typeDepth
+  override lazy val typeSize: Long = SType.cappedTypeSize(Seq(elemType))
+  CheckTypeLimits(this)
+
   override val typeCode: TypeCode = SCollectionType.CollectionTypeCode
   override def typeParams: Seq[STypeParam] = SCollectionType.typeParams
   override def toString = s"Coll[$elemType]"
@@ -836,6 +855,11 @@ object SCollection extends STypeCompanion {
 
 /** Type descriptor of tuple type. */
 case class STuple(items: IndexedSeq[SType]) extends SCollection[SAny.type] {
+  override lazy val typeDepth: Int =
+    1 + items.foldLeft(0)((depth, item) => math.max(depth, item.typeDepth))
+  override lazy val typeSize: Long = SType.cappedTypeSize(items)
+  CheckTypeLimits(this)
+
   override val typeCode = STuple.TupleTypeCode
 
   override def elemType: SAny.type = SAny

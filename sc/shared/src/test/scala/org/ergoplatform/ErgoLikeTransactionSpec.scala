@@ -1,13 +1,14 @@
 package org.ergoplatform
 
 import io.circe.parser
+import io.circe.syntax._
 import org.ergoplatform.ErgoBox.TokenId
 import org.ergoplatform.sdk.JsonCodecs
 import org.ergoplatform.settings.ErgoAlgos
 import scorex.util.encode.Base16
 import scorex.util.{ModifierId, Random}
 import sigma.Extensions._
-import sigma.{SigmaDslTesting, VersionContext}
+import sigma.{Colls, SigmaDslTesting, VersionContext}
 import sigma.ast.SType._
 import sigma.ast.syntax.{ErgoBoxCandidateRType, TrueSigmaProp}
 import sigma.ast._
@@ -23,6 +24,37 @@ import sigma.ast.SCollection.SByteArray
 import sigmastate.CrossVersionProps
 
   class ErgoLikeTransactionSpec extends SigmaDslTesting with CrossVersionProps with JsonCodecs {
+
+  property("JSON decoding uses maximum supported ErgoTree version") {
+    val treeBytes = Base16.decode("0b15ea02e4dc650cfe020300020008b20e020102020100").get
+    val tree = VersionContext.withVersions(3, 3) {
+      sigma.serialization.ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(treeBytes)
+    }
+    tree.isRightParsed shouldBe true
+
+    val candidate = new ErgoBoxCandidate(10L, tree, 100)
+    val box = new ErgoBox(
+      10L,
+      tree,
+      Colls.emptyColl,
+      Map.empty,
+      ModifierId @@ "0000000000000000000000000000000000000000000000000000000000000000",
+      0.toShort,
+      100)
+    val transaction = new ErgoLikeTransaction(
+      IndexedSeq.empty, IndexedSeq.empty, IndexedSeq(candidate))
+
+    VersionContext.withVersions(1, 1) {
+      val decodedTree = treeBytes.asJson.as[ErgoTree].toOption.get
+      decodedTree.isRightParsed shouldBe true
+      decodedTree.bytes shouldEqual treeBytes
+
+      box.asJson.as[ErgoBox].toOption.get.ergoTree.isRightParsed shouldBe true
+      candidate.asJson.as[ErgoBoxCandidate].toOption.get.ergoTree.isRightParsed shouldBe true
+      transaction.asJson.as[ErgoLikeTransaction].toOption.get
+        .outputCandidates.head.ergoTree.isRightParsed shouldBe true
+    }
+  }
 
   property("ErgoBox test vectors") {
     val token1 = "6e789ab7b2fffff12280a6cd01557f6fb22b7f80ff7aff8e1f7f15973d7f0001"

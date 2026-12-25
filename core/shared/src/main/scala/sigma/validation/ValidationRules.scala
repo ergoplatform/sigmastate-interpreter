@@ -2,6 +2,7 @@ package sigma.validation
 
 import sigma.{SigmaException, VersionContext}
 import sigma.ast.{SGlobal, SOption, SType, TypeCodes}
+import sigma.data.SigmaConstants
 import sigma.serialization.{ReaderPositionLimitExceeded, SerializerException}
 import sigma.util.Extensions.toUByte
 import sigma.serialization.TypeSerializer.embeddableIdToType
@@ -210,13 +211,38 @@ object ValidationRules {
     }
   }
 
+  object CheckTypeLimits extends ValidationRule(1021,
+    "Check that type descriptor depth and expanded size are within limits.")
+      with SoftForkWhenReplaced {
+    override protected def settings: SigmaValidationSettings = coreSettings
+
+    final def apply(tpe: SType): Unit = {
+      checkRule()
+      val depth = tpe.typeDepth
+      if (depth > SigmaConstants.MaxConstructedTypeDepth.value) {
+        throwValidationException(
+          new SerializerException(
+            s"Type descriptor depth $depth exceeds limit ${SigmaConstants.MaxConstructedTypeDepth.value}"),
+          Array[Any](depth))
+      }
+      val size = tpe.typeSize
+      if (size > SigmaConstants.MaxTypeSize.value) {
+        throwValidationException(
+          new SerializerException(
+            s"Type descriptor expanded size $size exceeds limit ${SigmaConstants.MaxTypeSize.value}"),
+          Array[Any](depth, size))
+      }
+    }
+  }
+
   private val ruleSpecsV5: Seq[ValidationRule] = Seq(
     CheckPrimitiveTypeCode,
     CheckTypeCode,
     CheckSerializableTypeCode,
     CheckTypeWithMethods,
     CheckPositionLimit,
-    CheckZeroWidthCollection
+    CheckZeroWidthCollection,
+    CheckTypeLimits
   )
 
   private val ruleSpecsV6: Seq[ValidationRule] = Seq(
@@ -225,7 +251,8 @@ object ValidationRules {
     CheckSerializableTypeCode,
     CheckTypeWithMethods,
     CheckPositionLimit,
-    CheckZeroWidthCollection
+    CheckZeroWidthCollection,
+    CheckTypeLimits
   )
 
   private def coreSettingsTemplate(ruleSpecs: Seq[ValidationRule]): SigmaValidationSettings = {
