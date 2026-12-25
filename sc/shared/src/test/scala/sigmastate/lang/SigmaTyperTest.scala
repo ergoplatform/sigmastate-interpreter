@@ -923,6 +923,13 @@ class SigmaTyperTest extends AnyPropSpec
     }
   }
 
+  property("Global.some infers the type parameter from its argument") {
+    runWithVersion(VersionContext.V6SoftForkVersion) {
+      typecheck(env, "Global.some(1)") shouldBe SOption(SInt)
+      typecheck(env, "Global.some(SELF.id)") shouldBe SOption(SByteArray)
+    }
+  }
+
   property("MethodNotFound on a plain selector chain points at the offending selector") {
     val source = "INPUTS.size.nonexistent"
     val ex = the[MethodNotFound] thrownBy typecheck(env, source)
