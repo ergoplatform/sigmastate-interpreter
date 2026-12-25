@@ -141,6 +141,21 @@ class SigmaTyperTest extends AnyPropSpec
     typecheck(env, "ZKProof { sigmaProp(HEIGHT > 1000) }") shouldBe SBoolean
   }
 
+  property("arguments of global methods") {
+    typecheck(env, "xor(arr1, arr2)") shouldBe SByteArray
+    typefail(env, "xor(arr1, 1)", 1, 1)
+    typefail(env, "xor(arr1)", 1, 1)
+    typefail(env, "xor(arr1, arr2, arr1)", 1, 1)
+    typefail(env, "groupGenerator(1)", 1, 1)
+
+    runWithVersion(VersionContext.V6SoftForkVersion) {
+      typecheck(env, "encodeNbits(n1)") shouldBe SLong
+      typefail(env, "encodeNbits(1)", 1, 1)
+      typecheck(env, "decodeNbits(1L)") shouldBe SBigInt
+      typefail(env, "decodeNbits(1)", 1, 1)
+    }
+  }
+
   property("val constructs") {
     typecheck(env, "{val X = 10; X > 2}") shouldBe SBoolean
     typecheck(env, """{val X = 10; X >= X}""".stripMargin) shouldBe SBoolean
