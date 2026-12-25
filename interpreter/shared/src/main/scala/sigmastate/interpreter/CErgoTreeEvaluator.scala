@@ -3,6 +3,7 @@ package sigmastate.interpreter
 import org.ergoplatform.ErgoLikeContext
 import sigma.ast._
 import sigma.ast.syntax._
+import sigmastate.InterpreterReflection
 import sigmastate.eval.{CAvlTreeVerifier, CProfiler}
 import sigmastate.interpreter.Interpreter.ReductionResult
 import sigma.{AvlTree, Coll, Colls, Context, Header, VersionContext}
@@ -63,6 +64,9 @@ class CErgoTreeEvaluator(
   protected val coster: CostAccumulator,
   val profiler: Profiler,
   val settings: EvalSettings) extends ErgoTreeEvaluator {
+
+  // force initialization of reflection
+  locally { val _ = InterpreterReflection }
 
   override def createTreeVerifier(tree: AvlTree, proof: Coll[Byte]): AvlTreeVerifier =
     CAvlTreeVerifier(tree, proof)
