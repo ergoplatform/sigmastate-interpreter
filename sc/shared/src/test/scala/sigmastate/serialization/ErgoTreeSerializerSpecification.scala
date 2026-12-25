@@ -244,6 +244,19 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
     )
   }
 
+  property("constructed type depth fails with SerializerException") {
+    val bytes = Base16.decode("082c860218181818181804000702ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff").get
+    assertExceptionThrown(
+      VersionContext.withVersions(3, 3) {
+        DefaultSerializer.deserializeErgoTree(bytes)
+      },
+      {
+        case se: SerializerException => se.message.contains("depth 11")
+        case _ => false
+      }
+    )
+  }
+
   property("historical invalid sigma prop tree keeps its declared bytes") {
     val bytes = Base16.decode("cd07021a8e6f59fd4a").get
     val parsed = VersionContext.withVersions(1, 1) {

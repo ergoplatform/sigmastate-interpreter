@@ -9,8 +9,6 @@ import sigma.ast.syntax._
 import sigma.data.{CSigmaDslBuilder, CSigmaProp, CollOverArray, DataValueComparer, PairOfCols, SigmaConstants}
 import sigma.eval.EvalSettings
 import sigma.serialization._
-import sigma.validation.ValidationRules.CheckTypeLimits
-import sigma.validation.ValidationException
 import sigma.{ByteType, Coll, ContractsTestkit, Evaluation, VersionContext}
 import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
@@ -88,7 +86,6 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
 
   private def assertTypeLimitOr[A](outcome: Try[A])(assertion: A => Assertion): Assertion =
     outcome match {
-      case Failure(error: ValidationException) => error.rule shouldBe CheckTypeLimits
       case Failure(_: DeserializeCallDepthExceeded) => succeed
       case Failure(error: SerializerException) => error.getMessage should include("expanded size")
       case Failure(other) => fail("unexpected type operation failure", other)
@@ -206,8 +203,8 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     atLimit.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
     atLimit.typeSize shouldBe 21
 
-    val error = the[ValidationException] thrownBy nested(SigmaConstants.MaxConstructedTypeDepth.value + 1)
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy nested(SigmaConstants.MaxConstructedTypeDepth.value + 1)
+    error.getMessage should include("depth 11")
   }
 
   test("deep type rejection reports expanded size") {
@@ -244,8 +241,8 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     validResult.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
 
     val invalidInput = nested(9)
-    val error = the[ValidationException] thrownBy SCollection(STuple(invalidInput, SByte))
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy SCollection(STuple(invalidInput, SByte))
+    error.getMessage should include("depth 11")
   }
 
   private def tupleEqualityBlock(depth: Int): SValue = {
