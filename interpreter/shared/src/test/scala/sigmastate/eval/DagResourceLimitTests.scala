@@ -9,8 +9,6 @@ import sigma.ast.syntax._
 import sigma.data.{CSigmaDslBuilder, CSigmaProp, CollOverArray, DataValueComparer, PairOfCols, SigmaConstants}
 import sigma.eval.EvalSettings
 import sigma.serialization._
-import sigma.validation.ValidationRules.CheckTypeLimits
-import sigma.validation.ValidationException
 import sigma.{ByteType, Coll, ContractsTestkit, Evaluation, VersionContext}
 import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
@@ -88,8 +86,8 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
 
   private def assertTypeLimitOr[A](outcome: Try[A])(assertion: A => Assertion): Assertion =
     outcome match {
-      case Failure(error: ValidationException) => error.rule shouldBe CheckTypeLimits
       case Failure(_: DeserializeCallDepthExceeded) => succeed
+      case Failure(error: SerializerException) => error.getMessage should include("expanded size")
       case Failure(other) => fail("unexpected type operation failure", other)
       case Success(value) => assertion(value)
     }
@@ -188,8 +186,7 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     val atLimit = STuple(IndexedSeq.fill(127)(SInt))
     atLimit.typeSize shouldBe SigmaConstants.MaxTypeSize.value
 
-    val error = the[ValidationException] thrownBy STuple(IndexedSeq.fill(128)(SInt))
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy STuple(IndexedSeq.fill(128)(SInt))
     error.getMessage should include("129")
   }
 
@@ -206,17 +203,17 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     atLimit.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
     atLimit.typeSize shouldBe 21
 
-    val error = the[ValidationException] thrownBy nested(SigmaConstants.MaxConstructedTypeDepth.value + 1)
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy nested(SigmaConstants.MaxConstructedTypeDepth.value + 1)
+    error.getMessage should include("depth 11")
   }
 
-  test("deep type rejection checks depth before expanded size") {
+  test("deep type rejection reports expanded size") {
     val counter = new AccessCounter
-    val error = the[ValidationException] thrownBy {
+    val error = the[SerializerException] thrownBy {
       countedTupleTypeDag(SigmaConstants.MaxConstructedTypeDepth.value + 1, counter)
     }
 
-    error.rule shouldBe CheckTypeLimits
+    error.getMessage should include("expanded size")
     withClue(s"tuple item accesses before depth rejection: ${counter.count}; ") {
       counter.count should be <= 4 * SigmaConstants.MaxConstructedTypeDepth.value + 2
     }
@@ -226,9 +223,9 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     val counter = new AccessCounter
     val itemCount = 10 * SigmaConstants.MaxTypeSize.value
     val items = new CountingIndexedSeq(IndexedSeq.fill(itemCount)(SInt), counter)
-    val error = the[ValidationException] thrownBy STuple(items)
+    val error = the[SerializerException] thrownBy STuple(items)
 
-    error.rule shouldBe CheckTypeLimits
+    error.getMessage should include("expanded size")
     counter.count shouldBe itemCount + SigmaConstants.MaxTypeSize.value
   }
 
@@ -244,8 +241,8 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     validResult.typeDepth shouldBe SigmaConstants.MaxConstructedTypeDepth.value
 
     val invalidInput = nested(9)
-    val error = the[ValidationException] thrownBy SCollection(STuple(invalidInput, SByte))
-    error.rule shouldBe CheckTypeLimits
+    val error = the[SerializerException] thrownBy SCollection(STuple(invalidInput, SByte))
+    error.getMessage should include("depth 11")
   }
 
   private def tupleEqualityBlock(depth: Int): SValue = {

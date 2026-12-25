@@ -9,7 +9,8 @@ import sigma.ast.syntax.{SValue, SigmaPropValue, TrueSigmaProp}
 import sigma.data.RType.asType
 import sigma.data.{Nullable, RType, TrivialProp}
 import sigma.validation.ValidationException
-import sigma.validation.ValidationRules.{CheckTypeCode, CheckTypeLimits}
+import sigma.validation.ValidationRules.CheckTypeCode
+import sigma.serialization.SerializerException
 import ErgoTree.HeaderType
 import sigma.ast.SBigIntMethods.{ToUnsigned, ToUnsignedMod}
 import sigma.ast.SUnsignedBigIntMethods.{ModInverseMethod, ModMethod, MultiplyModMethod, PlusModMethod, SubtractModMethod, ToSignedMethod}
@@ -836,8 +837,8 @@ class ErgoTreeSpecification extends SigmaDslTesting with ContractsTestkit with C
         }
 
         { // depth 60 exceeds the constructed-type depth limit before evaluation
-          val error = the[ValidationException] thrownBy mkCompiledFunc(60)
-          error.rule shouldBe CheckTypeLimits
+          val error = the[SerializerException] thrownBy mkCompiledFunc(60)
+          error.getMessage should include("depth")
         }
 
       }

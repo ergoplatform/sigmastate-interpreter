@@ -220,17 +220,13 @@ object ValidationRules {
       checkRule()
       val depth = tpe.typeDepth
       if (depth > SigmaConstants.MaxConstructedTypeDepth.value) {
-        throwValidationException(
-          new SerializerException(
-            s"Type descriptor depth $depth exceeds limit ${SigmaConstants.MaxConstructedTypeDepth.value}"),
-          Array[Any](depth))
+        throw new SerializerException(
+          s"Type descriptor depth $depth exceeds limit ${SigmaConstants.MaxConstructedTypeDepth.value}")
       }
       val size = tpe.typeSize
       if (size > SigmaConstants.MaxTypeSize.value) {
-        throwValidationException(
-          new SerializerException(
-            s"Type descriptor expanded size $size exceeds limit ${SigmaConstants.MaxTypeSize.value}"),
-          Array[Any](depth, size))
+        throw new SerializerException(
+          s"Type descriptor expanded size $size exceeds limit ${SigmaConstants.MaxTypeSize.value}")
       }
     }
   }

@@ -233,7 +233,7 @@ class Pay2SAddress(override val script: ErgoTree,
     case _ => false
   }
 
-  override def hashCode(): Int = Ints.fromByteArray(scriptBytes)
+  override def hashCode(): Int = java.util.Arrays.hashCode(scriptBytes)
 
   override def toString: String = encoder.toString(this)
 }

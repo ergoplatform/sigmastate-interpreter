@@ -814,6 +814,11 @@ object SCollectionHelpers {
     */
   def equalElementsFrom[A](xs: Coll[A], ys: Coll[A], offset: Int)
                           (implicit E: ErgoTreeEvaluator): Boolean = {
+    val xsClass = xs.toArray.getClass
+    val ysClass = ys.toArray.getClass
+    if (xsClass != ysClass) {
+      throw new ClassCastException(s"$ysClass cannot be cast to $xsClass")
+    }
     if (ys.length > xs.length) false
     else {
       var i = 0
@@ -1182,7 +1187,11 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
                     (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
-      equalElementsFrom(xs, ys, 0)
+      if (equalElementsFrom(xs, ys, 0)) {
+        xs.startsWith(ys)
+      } else {
+        false
+      }
     }
   }
 
@@ -1202,7 +1211,11 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
                         (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
-      equalElementsFrom(xs, ys, xs.length - ys.length)
+      if (equalElementsFrom(xs, ys, xs.length - ys.length)) {
+        xs.endsWith(ys)
+      } else {
+        false
+      }
     }
   }
 

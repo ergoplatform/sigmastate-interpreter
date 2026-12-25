@@ -12,7 +12,7 @@ import sigmastate.helpers._
 import sigma.interpreter.ContextExtension.VarBinding
 import sigma.crypto.CryptoConstants.dlogGroup
 import sigmastate.interpreter.Interpreter.{ScriptEnv, ScriptNameProp}
-import sigma.ast.syntax.ValueOps
+import sigma.ast.syntax.{TrueSigmaProp, ValueOps}
 import sigma.serialization.ErgoTreeSerializer.DefaultSerializer
 import sigma.serialization.ValueSerializer
 import sigmastate.utils.Helpers._
@@ -349,6 +349,20 @@ class ErgoAddressSpecification extends SigmaDslTesting
       testPay2SHAddress(addr, script = invalidId -> IntConstant(10)),
       rootCauseLike[NoSuchElementException]("None.get")
     )
+  }
+
+  property("hashCode of P2S addresses with less than 4 content bytes") {
+    val tree = ErgoTree.fromProposition(TrueSigmaProp)
+    tree.bytes.length shouldBe 3
+
+    val p2s = ergoAddressEncoder.fromProposition(tree).success.value
+    val parsed = ergoAddressEncoder.fromString(p2s.toString).success.value
+    parsed shouldBe p2s
+    parsed.hashCode() shouldBe p2s.hashCode()
+
+    val addresses = new java.util.HashSet[ErgoAddress]()
+    addresses.add(p2s)
+    addresses.contains(parsed) shouldBe true
   }
 
 }

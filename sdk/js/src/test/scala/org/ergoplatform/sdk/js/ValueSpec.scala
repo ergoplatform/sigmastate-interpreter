@@ -10,8 +10,8 @@ import sigma.crypto.CryptoConstants.dlogGroup
 import sigma.crypto.CryptoFacade
 import sigma.serialization.ConstantSerializer
 import sigmastate.utils.Helpers
-import sigma.SigmaTestingData
-import sigma.data.{CSigmaProp, ProveDlog}
+import sigma.{SigmaTestingData, VersionContext}
+import sigma.data.{CSigmaProp, CUnsignedBigInt, ProveDlog}
 import sigma.ast.js.isoValueToConstant
 import sigma.js.Value
 
@@ -41,6 +41,21 @@ class ValueSpec extends AnyPropSpec with Matchers with SigmaTestingData with Sca
   property("BigInt toHex()/fromHex()") {
     val bigValue = BigInteger.valueOf(Long.MaxValue).multiply(BigInteger.valueOf(2))
     test(BigIntConstant(bigValue), "060900fffffffffffffffe")
+  }
+
+  property("UnsignedBigInt toHex()/fromHex()") {
+    val maxValue = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+    VersionContext.withVersions(VersionContext.V6SoftForkVersion, 3) {
+      test(UnsignedBigIntConstant(CUnsignedBigInt(maxValue)), "0920" + "ff" * 32)
+    }
+  }
+
+  property("ErgoTree.constants() with UnsignedBigInt constants") {
+    // version 3 tree of `sigmaProp(c0 == c1)` with segregated constants, both are 5
+    val tree = sigma.ast.js.ErgoTree.fromHex("1b0d02090105090105d19373007301")
+    val constants = tree.constants().toSeq
+    constants.map(_.tpe.name) shouldBe Seq("UnsignedBigInt", "UnsignedBigInt")
+    constants.map(_.data.toString) shouldBe Seq("5", "5")
   }
 
   property("GroupElement toHex()/fromHex()") {

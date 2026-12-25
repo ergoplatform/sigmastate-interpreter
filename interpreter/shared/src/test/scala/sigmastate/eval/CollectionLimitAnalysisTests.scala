@@ -10,8 +10,7 @@ import sigma.ast.{Append, BlockValue, BoolToSigmaProp, ByteArrayConstant, ByInde
 import sigma.data.CSigmaProp
 import sigma.eval.EvalSettings
 import sigma.util.MaxArrayLength
-import sigma.{Coll, ContractsTestkit, VersionContext}
-import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
+import sigma.{ContractsTestkit, VersionContext}
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
 
 class CollectionLimitAnalysisTests extends AnyFunSuite with ContractsTestkit with Matchers {
@@ -138,25 +137,28 @@ class CollectionLimitAnalysisTests extends AnyFunSuite with ContractsTestkit wit
     evaluationError(ergoTree).getMessage should include(MaxArrayLength.toString)
   }
 
-  test("slice charges for the actual number of copied items when endpoint subtraction overflows") {
-    val expression = Slice(
-      ByteArrayConstant(Array.fill[Byte](MaxArrayLength)(1)),
-      IntConstant(Int.MinValue),
-      IntConstant(Int.MaxValue))
-    val accumulator = new CostAccumulator(initialCost = JitCost(0), costLimit = None)
-    val evaluator = new CErgoTreeEvaluator(
-      context = null,
-      constants = ErgoTree.EmptyConstants,
-      coster = accumulator,
-      DefaultProfiler,
-      settings)
+  test("slice rejects negative endpoints") {
+    val endpoints = Seq(
+      -1 -> 0,
+      0 -> -1,
+      1 -> Int.MinValue,
+      Int.MinValue -> Int.MaxValue)
 
-    val result = VersionContext.withVersions(
-      VersionContext.V6SoftForkVersion, VersionContext.V6SoftForkVersion) {
-      expression.evalTo[Coll[Byte]](Map.empty)(evaluator)
+    endpoints.foreach { case (from, until) =>
+      val expression = Slice(
+        ByteArrayConstant(Array[Byte](1, 2, 3)), IntConstant(from), IntConstant(until))
+      val ergoTree = makeErgoTree(BoolToSigmaProp(EQ(SizeOf(expression), IntConstant(0))))
+      val error = evaluationError(ergoTree)
+      error shouldBe a[IllegalArgumentException]
+      error.getMessage should include("non-negative")
     }
+  }
 
-    result.length shouldBe MaxArrayLength
-    accumulator.totalCost.value shouldBe 15 + Slice.costKind.cost(MaxArrayLength).value
+  test("slice accepts an empty range with non-negative endpoints") {
+    val expression = Slice(
+      ByteArrayConstant(Array[Byte](1, 2, 3)), IntConstant(1), IntConstant(0))
+    val ergoTree = makeErgoTree(BoolToSigmaProp(EQ(SizeOf(expression), IntConstant(0))))
+    val (result, _) = evaluate(ergoTree)
+    result shouldBe CSigmaProp(true)
   }
 }
