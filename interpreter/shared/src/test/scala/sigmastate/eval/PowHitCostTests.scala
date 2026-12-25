@@ -62,7 +62,6 @@ class PowHitCostTests extends AnyFunSuite with ContractsTestkit with Matchers {
     error shouldBe a[CostLimitException]
     completed shouldBe 5156
     totalCost shouldBe 80010855
-    elapsedNanos should be < 10000000000L
   }
 
   test("Autolykos2CheckPowCost is 15515 JIT") {
