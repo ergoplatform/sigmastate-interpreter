@@ -22,7 +22,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         scala: [2.13.18, 2.12.21]
-        java: [adopt@1.8]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout current branch (full)
@@ -30,10 +29,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Java and Scala
-        uses: olafurpg/setup-scala@v10
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          java-version: ${{ matrix.java }}
+          distribution: adopt
+          java-version: '8'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 1.12.11
 
       - name: Cache sbt
         uses: actions/cache@v4
@@ -66,7 +71,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         scala: [2.13.18]
-        java: [adopt@1.8]
         node-version: [20]
     runs-on: ${{ matrix.os }}
     steps:
@@ -86,10 +90,16 @@ jobs:
       - name: Install NPM dependencies
         run: npm ci --prefix sigma-js
 
-      - name: Setup Java and Scala
-        uses: olafurpg/setup-scala@v10
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          java-version: ${{ matrix.java }}
+          distribution: adopt
+          java-version: '8'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 1.12.11
 
       - name: Cache sbt
         uses: actions/cache@v4
