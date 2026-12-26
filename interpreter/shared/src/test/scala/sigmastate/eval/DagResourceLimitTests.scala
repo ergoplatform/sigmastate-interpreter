@@ -406,6 +406,18 @@ class DagResourceLimitTests extends AnyFunSuite with ContractsTestkit with Match
     }
   }
 
+  test("a list with five nested pairs is accepted") {
+    // a script in mainnet blocks 1940482 to 1944591 builds a list of
+    // (Boolean, (Int, (Coll, (Coll, (BigInt, Long)))))
+    val leaf = new CountingCollOverArray
+    inV6 {
+      val nested = (1 to 5).foldLeft(leaf.asInstanceOf[Coll[Any]]) { (acc, _) =>
+        CSigmaDslBuilder.Colls.pairColl(leaf, acc).asInstanceOf[Coll[Any]]
+      }
+      nested.length shouldBe leaf.length
+    }
+  }
+
   test("PairOfCols accepts the depth limit and preserves collection results") {
     val leaf = new CountingCollOverArray
     val dag = pairDag(SigmaConstants.MaxPairDepth.value, leaf)

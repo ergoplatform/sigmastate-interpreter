@@ -137,11 +137,11 @@ class CollectionLimitAnalysisTests extends AnyFunSuite with ContractsTestkit wit
     evaluationError(ergoTree).getMessage should include(MaxArrayLength.toString)
   }
 
-  test("slice rejects negative endpoints") {
+  test("slice rejects a range whose length does not fit into Int") {
     val endpoints = Seq(
-      -1 -> 0,
-      0 -> -1,
+      -1 -> Int.MaxValue,
       1 -> Int.MinValue,
+      Int.MinValue -> 0,
       Int.MinValue -> Int.MaxValue)
 
     endpoints.foreach { case (from, until) =>
@@ -150,7 +150,24 @@ class CollectionLimitAnalysisTests extends AnyFunSuite with ContractsTestkit wit
       val ergoTree = makeErgoTree(BoolToSigmaProp(EQ(SizeOf(expression), IntConstant(0))))
       val error = evaluationError(ergoTree)
       error shouldBe a[IllegalArgumentException]
-      error.getMessage should include("non-negative")
+      error.getMessage should include("does not fit into Int")
+    }
+  }
+
+  test("slice accepts negative endpoints, as in v6.0.7") {
+    // 0 -> -5, -7 and -18 are the ranges in mainnet blocks 1520814, 1598897 and 1689393.
+    // Int.MinValue -> -1 has Int.MaxValue length: the unlimited test harness accepts it,
+    // while normal block validation rejects its cost.
+    val cases = Seq(
+      (0, -5, 0), (0, -7, 0), (0, -18, 0),
+      (-1, 0, 0), (-1, 2, 2), (Int.MinValue, -1, 0))
+
+    cases.foreach { case (from, until, size) =>
+      val expression = Slice(
+        ByteArrayConstant(Array[Byte](1, 2, 3)), IntConstant(from), IntConstant(until))
+      val ergoTree = makeErgoTree(BoolToSigmaProp(EQ(SizeOf(expression), IntConstant(size))))
+      val (result, _) = evaluate(ergoTree)
+      result shouldBe CSigmaProp(true)
     }
   }
 

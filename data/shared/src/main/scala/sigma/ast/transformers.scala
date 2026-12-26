@@ -95,9 +95,11 @@ case class Slice[IV <: SType](input: Value[SCollection[IV]], from: Value[SInt.ty
     val inputV = input.evalTo[Coll[Any]](env)
     val fromV = from.evalTo[Int](env)
     val untilV = until.evalTo[Int](env)
-    require(fromV >= 0 && untilV >= 0,
-      s"Slice indices must be non-negative: from=$fromV, until=$untilV")
-    val len = Math.max(0, untilV - fromV)
+    // The price depends on this length, so a range that overflows Int is refused. Negative indices alone are fine:
+    // scripts in mainnet blocks 1520814, 1598897 and 1689393 slice from 0 to a negative index and get an empty collection.
+    val requested = untilV.toLong - fromV.toLong
+    require(requested.isValidInt, s"Slice length does not fit into Int: from=$fromV, until=$untilV")
+    val len = Math.max(0, requested.toInt)
     addSeqCost(Slice.costKind, len) { () =>
       inputV.slice(fromV, untilV)
     }
