@@ -36,6 +36,9 @@ class SigmaTyper(val builder: SigmaBuilder,
       predefFuncs ++ typeEnv
   }
 
+  private def isDisabledCollectionMethod(name: String): Boolean =
+    name == SCollectionMethods.StartsWithMethod.name || name == SCollectionMethods.EndsWithMethod.name
+
   /** Extractor for a bare `None` literal whose element type the typer cannot
     * resolve on its own. Active only on ErgoTree v6+; pre-V6 the extractor
     * never matches, so callers fall through to the standard identifier path.
@@ -154,6 +157,12 @@ class SigmaTyper(val builder: SigmaBuilder,
       val newObj = assignType(env, obj)
       newObj.tpe match {
         case tNewObj: SProduct =>
+          if (VersionContext.current.isV3OrLaterErgoTreeVersion &&
+              tNewObj.isInstanceOf[SCollectionType[_]] && isDisabledCollectionMethod(n)) {
+            throw new MethodNotFound(
+              s"Cannot find method '$n' on receiver of type $tNewObj",
+              sel.sourceContext.toOption)
+          }
           val method = MethodsContainer.getMethod(tNewObj, n).getOrElse(
             throw new MethodNotFound(
               s"Cannot find method '$n' on receiver of type $tNewObj",
@@ -368,6 +377,11 @@ class SigmaTyper(val builder: SigmaBuilder,
       val newObj = assignType(env, obj)
       val newArgs = args.map(assignType(env, _))
       newObj.tpe match {
+        case _: SCollectionType[a]
+            if VersionContext.current.isV3OrLaterErgoTreeVersion && isDisabledCollectionMethod(m) =>
+          throw new NonApplicableMethod(
+            s"Unknown symbol $m, which is used as operation with arguments $newObj and $newArgs",
+            mc.sourceContext.toOption)
         case tColl: SCollectionType[a] => (m, newArgs) match {
           case ("++", Seq(r)) =>
             if (r.tpe == tColl)

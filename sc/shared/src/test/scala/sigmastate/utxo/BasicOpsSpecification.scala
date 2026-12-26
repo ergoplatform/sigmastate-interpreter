@@ -2754,11 +2754,8 @@ $lrFoldScript
       null
     )
 
-    if(VersionContext.current.isV3OrLaterErgoTreeVersion) {
-      reverseTest()
-    } else {
-      an[sigma.validation.ValidationException] shouldBe thrownBy(reverseTest())
-    }
+    val error = the[Exception] thrownBy(reverseTest())
+    rootCause(error) shouldBe a[sigmastate.exceptions.MethodNotFound]
   }
 
   property("Coll.startsWith - tuples"){
@@ -2778,11 +2775,8 @@ $lrFoldScript
       null
     )
 
-    if(VersionContext.current.isV3OrLaterErgoTreeVersion) {
-      reverseTest()
-    } else {
-      an[sigma.validation.ValidationException] shouldBe thrownBy(reverseTest())
-    }
+    val error = the[Exception] thrownBy(reverseTest())
+    rootCause(error) shouldBe a[sigmastate.exceptions.MethodNotFound]
   }
 
   property("Coll.endsWith"){
@@ -2802,11 +2796,8 @@ $lrFoldScript
       null
     )
 
-    if(VersionContext.current.isV3OrLaterErgoTreeVersion) {
-      reverseTest()
-    } else {
-      an[sigma.validation.ValidationException] shouldBe thrownBy(reverseTest())
-    }
+    val error = the[Exception] thrownBy(reverseTest())
+    rootCause(error) shouldBe a[sigmastate.exceptions.MethodNotFound]
   }
 
   property("Coll.endsWith - tuples"){
@@ -2826,11 +2817,8 @@ $lrFoldScript
       null
     )
 
-    if(VersionContext.current.isV3OrLaterErgoTreeVersion) {
-      reverseTest()
-    } else {
-      an[sigma.validation.ValidationException] shouldBe thrownBy(reverseTest())
-    }
+    val error = the[Exception] thrownBy(reverseTest())
+    rootCause(error) shouldBe a[sigmastate.exceptions.MethodNotFound]
   }
 
   property("Coll.get"){

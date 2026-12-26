@@ -804,37 +804,19 @@ object SOptionMethods extends MethodsContainer {
 
 object SCollectionHelpers {
 
-  /** Compares `ys` with a same-length segment of `xs` starting at `offset`.
-    *
-    * Empty `ys` always matches. If `ys.length > xs.length`, returns false without
-    * inspecting `offset`. Otherwise `offset` must be non-negative and satisfy
-    * `offset + ys.length <= xs.length`; invalid offsets fail with the underlying
-    * collection's index exception. Comparison stops at the first mismatch, and
-    * [[DataValueComparer]] charges for every comparison, including nested values.
-    */
-  def equalElementsFrom[A](xs: Coll[A], ys: Coll[A], offset: Int)
-                          (implicit E: ErgoTreeEvaluator): Boolean = {
-    val xsClass = xs.toArray.getClass
-    val ysClass = ys.toArray.getClass
-    if (xsClass != ysClass) {
-      throw new ClassCastException(s"$ysClass cannot be cast to $xsClass")
-    }
-    if (ys.length > xs.length) false
-    else {
-      var i = 0
-      var equal = true
-      while (i < ys.length && equal) {
-        equal = DataValueComparer.equalDataValues(xs(offset + i), ys(i))
-        i += 1
-      }
-      equal
+  val StartsWithEndsWithDisableHeight: Int = 1951593
+
+  def checkPrefixOperationAllowed(methodName: String)(implicit E: ErgoTreeEvaluator): Unit = {
+    if (E.context.HEIGHT >= StartsWithEndsWithDisableHeight) {
+      throw new SigmaException(
+        s"$methodName is disabled since block height $StartsWithEndsWithDisableHeight")
     }
   }
 }
 
 object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
   import SType.{paramIV, paramIVSeq, paramOV}
-  import SCollectionHelpers.equalElementsFrom
+  import SCollectionHelpers.checkPrefixOperationAllowed
 
   /** Type for which this container defines methods. */
   override def ownerType: STypeCompanion = SCollection
@@ -1179,19 +1161,16 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
     .withInfo(MethodCall, "Returns true if this collection starts with given one, false otherwise.",
       ArgInfo("prefix", "Collection to be checked for being a prefix of this collection."))
 
-  /** Implements evaluation of Coll.zip method call ErgoTree node.
+  /** Implements evaluation of Coll.startsWith with v6.0.7 semantics during the migration window.
     * Called via reflection based on naming convention.
     * @see SMethod.evalMethod
     */
   def startsWith_eval[A](mc: MethodCall, xs: Coll[A], ys: Coll[A])
                     (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
+    checkPrefixOperationAllowed(m.name)
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
-      if (equalElementsFrom(xs, ys, 0)) {
-        xs.startsWith(ys)
-      } else {
-        false
-      }
+      xs.startsWith(ys)
     }
   }
 
@@ -1203,19 +1182,16 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
     .withInfo(MethodCall, "Returns true if this collection ends with given one, false otherwise.",
       ArgInfo("suffix", "Collection to be checked for being a suffix of this collection."))
 
-  /** Implements evaluation of Coll.zip method call ErgoTree node.
+  /** Implements evaluation of Coll.endsWith with v6.0.7 semantics during the migration window.
     * Called via reflection based on naming convention.
     * @see SMethod.evalMethod
     */
   def endsWith_eval[A](mc: MethodCall, xs: Coll[A], ys: Coll[A])
                         (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
+    checkPrefixOperationAllowed(m.name)
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
-      if (equalElementsFrom(xs, ys, xs.length - ys.length)) {
-        xs.endsWith(ys)
-      } else {
-        false
-      }
+      xs.endsWith(ys)
     }
   }
 
