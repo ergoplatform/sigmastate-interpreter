@@ -1342,6 +1342,12 @@ avoid versioning issues with 5.0 clients. To bypass the limitation, you can writ
 to get an instance of those types.  
 * Higher order lambdas supported since 6.0 (you need to use ErgoTree v3 to have them parsed), see a higher order lambda example @ 
 [https://github.com/ergoplatform/sigmastate-interpreter/blob/b754e143cf38ed86d95698ede744a470dfa053d6/sigmastate/src/test/scala/special/sigma/SigmaDslSpecification.scala#L10040](https://github.com/ergoplatform/sigmastate-interpreter/blob/b754e143cf38ed86d95698ede744a470dfa053d6/sigmastate/src/test/scala/special/sigma/SigmaDslSpecification.scala#L10040)
+* Currently, an expression inside a lambda that does not depend on the lambda's argument is evaluated once per
+element if it is used once, and once at the start of the enclosing block if it is used more than once anywhere in
+the script (counted after common-subexpression elimination), even when it is written inside the lambda and the lambda
+never runs. A value that can fail, such as `SELF.R4[Int].get`, can then make a script fail where its source would
+not. An `if` or the right side of `&&`/`||` around the collection operation (for example
+`coll.size == 0 || coll.forall(…)`) keeps the evaluation inside it.
 
 
 ## Examples
