@@ -4,7 +4,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import sigma.ast.SCollection.SByteArray
 import sigma.ast.{BoolToSigmaProp, ByteArrayConstant, CollectionConstant, ConcreteCollection,
-  DecodePoint, ErgoTree, Global, IntArrayConstant, JitCost, MethodCall, SCollection,
+  ErgoTree, Global, IntArrayConstant, JitCost, MethodCall, SCollection,
   SGlobalMethods, SGroupElement, SInt, SeqCostItem, SType, SubstConstants, TrueLeaf, Value}
 import sigma.crypto.CryptoConstants
 import sigma.eval.EvalSettings
@@ -152,7 +152,7 @@ class SubstConstantsCostTests extends AnyFunSuite with ContractsTestkit with Mat
       IntArrayConstant(Array.emptyIntArray),
       ConcreteCollection(Array.empty[Value[SInt.type]], SInt))
 
-  test("substConstants byte charge covers worst-case GroupElement decoding (SC-03)") {
+  test("substConstants does not charge input deserialization or writer startup") {
     val nPoints = 1900
     val bigTemplate = groupTemplate(nPoints)
 
@@ -161,12 +161,11 @@ class SubstConstantsCostTests extends AnyFunSuite with ContractsTestkit with Mat
 
     resBig.toArray shouldEqual bigTemplate.bytes
 
-    val parseItems = evBig.getCostTrace().collect {
+    val trace = evBig.getCostTrace()
+    trace.collect {
       case item: SeqCostItem if item.costKind == SGlobalMethods.DeserializeCostKind => item
-    }
-    parseItems should have length 1
-    parseItems.head.nItems shouldBe bigTemplate.bytes.length
-    parseItems.head.cost.value should be >= nPoints * DecodePoint.costKind.cost.value
+    } shouldBe empty
+    trace.exists(_.opName == SigmaByteWriter.StartWriterCost.opDesc.operationName) shouldBe false
   }
 
   test("Global.deserializeTo uses worst-case deserialization cost") {

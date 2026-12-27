@@ -175,13 +175,6 @@ class ErgoTreeSerializer {
             r.wasUsingBlockchainContext = false
 
             val root = ValueSerializer.deserialize(r)
-            treeEndOpt.foreach { treeEnd =>
-              if (r.position != treeEnd) {
-                throw SerializerException(
-                  s"ErgoTree parsed size (${r.position - bodyPos}) does not match declared size " +
-                    s"(${treeEnd - bodyPos})")
-              }
-            }
             val hasDeserialize = r.wasDeserialize // == true if there was deserialization node
             r.wasDeserialize = wasDeserialize_saved
 
@@ -190,6 +183,13 @@ class ErgoTreeSerializer {
 
             if (checkType) {
               CheckDeserializedScriptIsSigmaProp(root)
+            }
+            treeEndOpt.foreach { treeEnd =>
+              if (r.position != treeEnd) {
+                throw SerializerException(
+                  s"ErgoTree parsed size (${r.position - bodyPos}) does not match declared size " +
+                    s"(${treeEnd - bodyPos})")
+              }
             }
 
             r.constantStore = previousConstantStore

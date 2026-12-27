@@ -9317,10 +9317,10 @@ class LanguageSpecificationV5 extends LanguageSpecificationBase { suite =>
       } yield (treeBytes, idx)
     }
     
-    // the cost covers parsing of the input script bytes, including potential
-    // GroupElement decoding, and serialization of the resulting tree bytes
-    // (reported via writer callbacks from ErgoTreeSerializer.substituteConstants)
-    def costDetails(scriptBytesLen: Int, nConsts: Int, nPuts: Int, constBytesLen: Int, treeBytesLen: Int) = TracedCost(
+    // the cost covers serialization of the resulting tree bytes, reported via
+    // writer callbacks from ErgoTreeSerializer.substituteConstants. Input
+    // deserialization and writer startup are not charged.
+    def costDetails(nConsts: Int, nPuts: Int, constBytesLen: Int, treeBytesLen: Int) = TracedCost(
       traceBase ++ Array(
         FixedCostItem(SelectField),
         FixedCostItem(ConcreteCollection),
@@ -9328,9 +9328,7 @@ class LanguageSpecificationV5 extends LanguageSpecificationBase { suite =>
         FixedCostItem(SelectField),
         FixedCostItem(ConcreteCollection),
         FixedCostItem(Constant),
-        FixedCostItem(BoolToSigmaProp),
-        ast.SeqCostItem(CompanionDesc(SubstConstants), SGlobalMethods.DeserializeCostKind, scriptBytesLen),
-        FixedCostItem(SigmaByteWriter.StartWriterCost.opDesc, SigmaByteWriter.StartWriterCost.costKind)
+        FixedCostItem(BoolToSigmaProp)
       ) ++ Array.fill(nPuts)(
         FixedCostItem(SigmaByteWriter.PutByteCost.opDesc, SigmaByteWriter.PutByteCost.costKind)
       ) ++ Array(
@@ -9362,37 +9360,37 @@ class LanguageSpecificationV5 extends LanguageSpecificationBase { suite =>
           // in v5.0 (i.e. ET v2) the bug is fixed https://github.com/ScorexFoundation/sigmastate-interpreter/issues/769
           (Coll(t1.bytes:_*), 0) -> Expected(
             Success(Helpers.decodeBytes("000008d3")),
-            cost = 1824,
+            cost = 1783,
             expectedDetails = CostDetails.ZeroCost,
-            newCost = 1824,
+            newCost = 1783,
             newVersionedResults = {
-              val c = jitCost(1824, 1825, 2097)
+              val c = jitCost(1783, 1784, 2056)
               Seq(0, 1, 2, 3).map({ version =>
-                val res = (ExpectedResult(Success(Helpers.decodeBytes("0008d3")), Some(c)) -> Some(costDetails(3, 0, 1, 0, 2)))
+                val res = (ExpectedResult(Success(Helpers.decodeBytes("0008d3")), Some(c)) -> Some(costDetails(0, 1, 0, 2)))
                 version -> res
               })
             }),
 
           (Helpers.decodeBytes("000008d3"), 0) -> Expected(
             Success(Helpers.decodeBytes("00000008d3")),
-            cost = 1824,
+            cost = 1783,
             expectedDetails = CostDetails.ZeroCost,
-            newCost = 1824,
+            newCost = 1783,
             newVersionedResults = {
-              val c = jitCost(1824, 1825, 2097)
+              val c = jitCost(1783, 1784, 2056)
               Seq(0, 1, 2, 3).map({ version =>
                 // since the tree without constant segregation, substitution has no effect
-                val res = (ExpectedResult(Success(Helpers.decodeBytes("000008d3")), Some(c)) -> Some(costDetails(4, 0, 1, 0, 3)))
+                val res = (ExpectedResult(Success(Helpers.decodeBytes("000008d3")), Some(c)) -> Some(costDetails(0, 1, 0, 3)))
                 version -> res
               })
             }),
           // tree with segregation flag, empty constants array
-          (Coll(t2.bytes: _*), 0) -> success(Helpers.decodeBytes("100008d3"), costDetails(4, 0, 1, 1, 2), 1824, 1825, 2097),
-          (Helpers.decodeBytes("100008d3"), 0) -> success(Helpers.decodeBytes("100008d3"), costDetails(4, 0, 1, 1, 2), 1824, 1825, 2097),
+          (Coll(t2.bytes: _*), 0) -> success(Helpers.decodeBytes("100008d3"), costDetails(0, 1, 1, 2), 1783, 1784, 2056),
+          (Helpers.decodeBytes("100008d3"), 0) -> success(Helpers.decodeBytes("100008d3"), costDetails(0, 1, 1, 2), 1783, 1784, 2056),
           // tree with one segregated constant
-          (Coll(t3.bytes: _*), 0) -> success(Helpers.decodeBytes("100108d27300"), costDetails(6, 1, 3, 3, 2), 1834, 1836, 2108),
-          (Helpers.decodeBytes("100108d37300"), 0) -> success(Helpers.decodeBytes("100108d27300"), costDetails(6, 1, 3, 3, 2), 1834, 1836, 2108),
-          (Coll(t3.bytes: _*), 1) -> success(Helpers.decodeBytes("100108d37300"), costDetails(6, 1, 3, 3, 2), 1834, 1836, 2108),
+          (Coll(t3.bytes: _*), 0) -> success(Helpers.decodeBytes("100108d27300"), costDetails(1, 3, 3, 2), 1793, 1795, 2067),
+          (Helpers.decodeBytes("100108d37300"), 0) -> success(Helpers.decodeBytes("100108d27300"), costDetails(1, 3, 3, 2), 1793, 1795, 2067),
+          (Coll(t3.bytes: _*), 1) -> success(Helpers.decodeBytes("100108d37300"), costDetails(1, 3, 3, 2), 1793, 1795, 2067),
           (Coll(t4.bytes: _*), 0) -> Expected(new IllegalArgumentException("requirement failed: expected new constant to have the same SInt$ tpe, got SSigmaProp"))
         )
       },

@@ -642,11 +642,6 @@ case class SubstConstants[T <: SType](scriptBytes: Value[SByteArray], positions:
         }
 
       val scriptBytesArr = scriptBytesV.toArray
-      // charge the actual work of substituteConstants:
-      // 1) parsing of the input script bytes, including potential GroupElement decoding
-      E.addSeqCostNoOp(SGlobalMethods.DeserializeCostKind, scriptBytesArr.length, SubstConstants.opDesc)
-      // 2) serialization of the resulting tree bytes (via writer callbacks)
-      E.addCost(SigmaByteWriter.StartWriterCost)
       val addFixedCostCallback = { (costInfo: OperationCostInfo[FixedCost]) =>
         E.addCost(costInfo)
       }

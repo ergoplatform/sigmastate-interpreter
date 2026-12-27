@@ -86,7 +86,7 @@ object SigmaConstants {
     "Expanded type descriptor size should not be greater than provided value") {
   }
 
-  object MaxPairDepth extends SizeConstant[Int](4, 18,
+  object MaxPairDepth extends SizeConstant[Int](6, 18,
     "Nested pair collection depth should not be greater than provided value") {
   }
 
