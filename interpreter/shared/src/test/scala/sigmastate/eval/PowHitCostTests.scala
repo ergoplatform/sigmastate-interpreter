@@ -64,7 +64,7 @@ class PowHitCostTests extends AnyFunSuite with ContractsTestkit with Matchers {
     totalCost shouldBe 80010855
     // Keep a generous ceiling for diagnostics on shared CI runners. The cost
     // accumulator and call count are the consensus-relevant assertions here.
-    elapsedNanos should be < 30000000000L
+    elapsedNanos should be < 100000000000L
   }
 
   test("Autolykos2CheckPowCost is 15515 JIT") {
