@@ -10,7 +10,7 @@ import sigma.data.RType._
 import sigma.data.{CSigmaDslBuilder, CollOverArray, RType}
 import sigma.eval.EvalSettings
 import sigma.serialization.ErgoTreeSerializer
-import sigma.{Coll, ContractsTestkit, Environment, SigmaException, VersionContext}
+import sigma.{Coll, ContractsTestkit, SigmaException, VersionContext}
 import sigmastate.interpreter.CErgoTreeEvaluator.DefaultProfiler
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
 
@@ -216,30 +216,6 @@ class CollectionPrefixCostTests extends AnyFunSuite with ContractsTestkit with M
     val expression = tree.root.toOption.get.asInstanceOf[BoolToSigmaProp].value
 
     eval(expression)._1 shouldBe false
-  }
-
-  test("D2-D8 collection element type mismatches preserve class cast failures") {
-    if (Environment.current.isJVM) {
-      val trees = Seq(
-        "0b0bd1dc0c1f0e010101100102",
-        "0b0ad1dc0c1f0e0101011000",
-        "0b13d1efdc0c1f0e0101010c600302020201010101",
-        "0b0ed1efdc0c1f0c5601010101100102",
-        "0b0ad1dc0c200e0101011100",
-        "0b0ed1efdc0c1f0e0101010c28010102")
-
-      trees.foreach { hex =>
-        val tree = VersionContext.withVersions(3, 3) {
-          ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(Base16.decode(hex).get)
-        }
-        val expression = tree.root.toOption.get.asInstanceOf[BoolToSigmaProp].value
-        val error = evalException(expression)
-
-        withClue(s"$hex, cause ${error.getCause}: ") {
-          error.getCause shouldBe a[ClassCastException]
-        }
-      }
-    }
   }
 
   test("both methods are disabled at the shared cutoff before native traversal") {

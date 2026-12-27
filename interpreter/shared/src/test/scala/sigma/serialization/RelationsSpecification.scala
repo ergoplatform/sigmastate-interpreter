@@ -38,6 +38,52 @@ class RelationsSpecification extends TableSerializationSpecification {
     }
   }
 
+  property("Relations: all compact Boolean encodings remain valid") {
+    val cases = Seq(
+      (false, false, 0),
+      (true, false, 1),
+      (false, true, 2),
+      (true, true, 3))
+
+    cases.foreach { case (left, right, bits) =>
+      val expected = EQ(
+        if (left) TrueLeaf else FalseLeaf,
+        if (right) TrueLeaf else FalseLeaf)
+      ValueSerializer.deserialize(
+        Array[Byte](EqCode, ConcreteCollectionBooleanConstantCode, bits.toByte)) shouldBe expected
+    }
+  }
+
+  property("Relations: reject a long-form Boolean collection on the left") {
+    val bytes = Array[Byte](
+      EqCode,
+      ConcreteCollectionCode,
+      4,
+      SBoolean.typeCode,
+      TrueCode,
+      FalseCode,
+      TrueCode,
+      FalseCode,
+      TrueCode)
+
+    a[SerializerException] shouldBe thrownBy {
+      ValueSerializer.deserialize(bytes)
+    }
+  }
+
+  property("Relations: reject a short-form Boolean collection on the left") {
+    val bytes = Array[Byte](
+      EqCode,
+      ConcreteCollectionBooleanConstantCode,
+      4,
+      0,
+      TrueCode)
+
+    a[SerializerException] shouldBe thrownBy {
+      ValueSerializer.deserialize(bytes)
+    }
+  }
+
   property("TreeLookup: Serializer round trip") {
     forAll { im: TreeLookup =>
       roundTripTest(im)
