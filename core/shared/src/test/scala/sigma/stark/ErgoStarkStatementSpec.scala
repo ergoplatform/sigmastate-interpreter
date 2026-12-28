@@ -8,7 +8,7 @@ class ErgoStarkStatementSpec extends AnyFunSuite with Matchers {
   private def digest(seed: Int): Array[Byte] =
     Array.tabulate[Byte](ErgoStarkStatement.DigestBytes)(i => ((seed + i) & 0xff).toByte)
 
-  test("builds exact 159-byte prefix + little-endian payload length + payload") {
+  test("builds exact 159-byte prefix ending with little-endian payload length, followed by payload") {
     val chain = digest(0x10)
     val profile = digest(0x30)
     val program = digest(0x50)

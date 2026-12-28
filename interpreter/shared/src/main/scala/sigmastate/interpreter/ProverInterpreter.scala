@@ -17,6 +17,7 @@ import sigma.Coll
 import sigma.Extensions.ArrayOps
 import sigma.crypto.CryptoConstants
 import sigma.data.{CAND, COR, CTHRESHOLD, ProveDHTuple, ProveDlog, SigmaBoolean}
+import sigma.eval.StarkVerificationCapability
 import sigma.exceptions.InterpreterException
 import sigma.interpreter.CostedProverResult
 import sigma.serialization.SigSerializer
@@ -125,6 +126,16 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
             context: CTX,
             message: Array[Byte],
             hintsBag: HintsBag = HintsBag.empty): Try[CostedProverResult] = Try {
+    context.starkVerificationCapability match {
+      case null =>
+        throw new IllegalArgumentException("starkVerificationCapability must not be null")
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"Prover reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
+
     checkSoftForkCondition(ergoTree, context) match {
       case Some(_) =>
         throw new InterpreterException(

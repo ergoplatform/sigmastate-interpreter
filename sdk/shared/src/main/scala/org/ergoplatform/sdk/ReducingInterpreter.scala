@@ -28,19 +28,28 @@ class ReducingInterpreter(
   def this(params: BlockchainParameters) =
     this(params, StarkVerificationCapability.Unavailable)
 
-  require(
-    starkVerificationCapability != null,
-    "starkVerificationCapability must not be null")
-  starkVerificationCapability match {
-    case s: StarkVerificationCapability.Snapshot =>
-      require(
-        s.validationPurpose == StarkVerificationCapability.ProverReduction,
-        s"SDK reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
-    case _ => ()
+  private def requireProverReductionCapability(capability: StarkVerificationCapability): Unit = {
+    require(capability != null, "starkVerificationCapability must not be null")
+    capability match {
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"SDK reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
   }
+
+  requireProverReductionCapability(starkVerificationCapability)
 
   override type CTX = ErgoLikeContext
   import org.ergoplatform.sdk.SdkIsos._
+
+  override def fullReduction(ergoTree: ErgoTree,
+                             ctx: CTX,
+                             env: ScriptEnv): Interpreter.ReductionResult = {
+    requireProverReductionCapability(ctx.starkVerificationCapability)
+    super.fullReduction(ergoTree, ctx, env)
+  }
 
   /** Reduces the given ErgoTree in the given context to the sigma proposition.
     *

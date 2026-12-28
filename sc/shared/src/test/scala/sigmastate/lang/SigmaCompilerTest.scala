@@ -20,6 +20,7 @@ import java.math.BigInteger
 import scala.annotation.unused
 
 class SigmaCompilerTest extends CompilerTestingCommons with LangTests with ObjectGenerators {
+  locally { sigma.compiler.ir.GraphIRReflection; () }
   import CheckingSigmaBuilder._
   implicit lazy val IR: TestingIRContext = new TestingIRContext {
     beginPass(noConstPropagationPass)

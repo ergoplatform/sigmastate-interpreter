@@ -34,7 +34,7 @@ import sigma.stark.ErgoStarkStatement
 import sigma.validation.{ChangedRule, ValidationException}
 import sigmastate.crypto.DLogProtocol.DLogProverInput
 import sigmastate.helpers.TestingHelpers.createBox
-import sigmastate.helpers.{ErgoLikeContextTesting, ErgoLikeTestInterpreter}
+import sigmastate.helpers.{ErgoLikeContextTesting, ErgoLikeTestInterpreter, ErgoLikeTestProvingInterpreter}
 import sigmastate.interpreter.Interpreter._
 import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
 
@@ -1140,6 +1140,86 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       builderSigned.ergoTx.messageToSign).get
     verified shouldBe true
     verifierRuntime.calls shouldBe 1
+  }
+
+  test("caller-supplied contexts cannot bypass ProverReduction on ReducingInterpreter or ProverInterpreter") {
+    val unknownPid = digest(99)
+    val dlog = DLogProverInput.random()
+    val tree = v4Tree(executableNode(unknownPid).toSigmaProp)
+    val inputBox = createBox(1000000L, tree)
+    val outCandidate = new ErgoBoxCandidate(1000000L, ErgoTree.fromProposition(dlog.publicImage), creationHeight = 1)
+    val unsignedTx = UnsignedErgoLikeTransaction(
+      IndexedSeq(ExtendedInputBox(inputBox, ContextExtension.empty).toUnsignedInput),
+      IndexedSeq.empty,
+      IndexedSeq(outCandidate))
+    val params = CBlockchainParameters(
+      storageFeeFactor = 1250000,
+      minValuePerByte = 360,
+      maxBlockSize = 1271009,
+      tokenAccessCost = 100,
+      inputCost = 2000,
+      dataInputCost = 100,
+      outputCost = 100,
+      maxBlockCost = 7000000,
+      softForkStartingHeight = None,
+      softForkVotesCollected = None,
+      blockVersion = 5.toByte)
+
+    val proverSnap = right(snapshot(
+      ChainDomainId,
+      starkGeneration = 2,
+      maxSupportedStarkGeneration = 1,
+      transitionId = TransitionId,
+      ProverReduction,
+      dispatchJit = 100,
+      Vector.empty))
+    val reducer = new ReducingInterpreter(params, proverSnap)
+    val appkitProver = new AppkitProvingInterpreter(
+      IndexedSeq.empty, IndexedSeq(dlog), IndexedSeq.empty, params, proverSnap)
+    val testProver = new ErgoLikeTestProvingInterpreter()
+    val msg = unsignedTx.messageToSign
+
+    // Even when configured with ProverReduction, caller-supplied non-ProverReduction snapshots
+    // (especially HistoricalBlockValidation with G > Gmax, which would soft-fork to TrueProp on
+    // a historical node) must be rejected by reduce, fullReduction, and prove.
+    Seq(HistoricalBlockValidation, AdmissionValidation, CandidateConstruction).foreach { badPurpose =>
+      val badSnap = right(snapshot(
+        ChainDomainId,
+        starkGeneration = 2,
+        maxSupportedStarkGeneration = 1,
+        transitionId = TransitionId,
+        badPurpose,
+        dispatchJit = 100,
+        Vector.empty))
+      val badCtx = ErgoLikeContextTesting(
+        currentHeight = 1,
+        lastBlockUtxoRoot = AvlTreeData.dummy,
+        minerPubkey = ErgoLikeContextTesting.dummyPubkey,
+        boxesToSpend = IndexedSeq(inputBox),
+        spendingTransaction = unsignedTx,
+        self = inputBox,
+        activatedVersion = 4).withStarkVerificationCapability(badSnap)
+
+      an[IllegalArgumentException] should be thrownBy reducer.reduce(emptyEnv, tree, badCtx)
+      an[IllegalArgumentException] should be thrownBy reducer.fullReduction(tree, badCtx, emptyEnv)
+      an[IllegalArgumentException] should be thrownBy appkitProver.reduce(emptyEnv, tree, badCtx)
+      an[IllegalArgumentException] should be thrownBy appkitProver.fullReduction(tree, badCtx, emptyEnv)
+      an[IllegalArgumentException] should be thrownBy appkitProver.prove(emptyEnv, tree, badCtx, msg).get
+      an[IllegalArgumentException] should be thrownBy testProver.prove(emptyEnv, tree, badCtx, msg).get
+    }
+
+    // With ProverReduction at G=2 > Gmax=1, all three fail closed with StarkUnsupportedFutureGenerationException.
+    val proverCtx = ErgoLikeContextTesting(
+      currentHeight = 1,
+      lastBlockUtxoRoot = AvlTreeData.dummy,
+      minerPubkey = ErgoLikeContextTesting.dummyPubkey,
+      boxesToSpend = IndexedSeq(inputBox),
+      spendingTransaction = unsignedTx,
+      self = inputBox,
+      activatedVersion = 4).withStarkVerificationCapability(proverSnap)
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy reducer.reduce(emptyEnv, tree, proverCtx)
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy appkitProver.prove(emptyEnv, tree, proverCtx, msg).get
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy testProver.prove(emptyEnv, tree, proverCtx, msg).get
   }
 
   test("v4 fullReduction and continueFullReduction enforce SigmaBoolean depth and size limits") {
