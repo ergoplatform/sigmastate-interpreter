@@ -28,6 +28,34 @@ class ErgoStarkStatementSpec extends AnyFunSuite with Matchers {
     statement.slice(159, 164) shouldBe payload
   }
 
+  test("2.1: empty and multibyte payload lengths start at offset 155") {
+    val d = digest(1)
+    for (n <- Seq(0, 0x0102, 0x010203)) {
+      val payload = Array.tabulate[Byte](n)(_.toByte)
+      val Right(bytes) = ErgoStarkStatement.build(d, d, d, d, payload, n)
+      bytes.length shouldBe 159 + n
+      bytes.slice(155, 159) shouldBe Array[Byte](n.toByte, (n >> 8).toByte, (n >> 16).toByte, 0)
+      bytes.drop(159) shouldBe payload
+    }
+    // The host builder can also set the high byte without a wire collection.
+    val Right(wide) = ErgoStarkStatement.build(d, d, d, d, new Array[Byte](1 << 24))
+    wide.slice(155, 159) shouldBe Array[Byte](0, 0, 0, 1)
+  }
+
+  test("2.1: digest widths and the largest representable statement length") {
+    import ErgoStarkStatement._
+    val fields = Vector("chain-domain-id", "profile-id", "program-id", "contract-id")
+    for (i <- fields.indices; n <- Seq(0, 31, 33)) {
+      val ids = Vector.fill(4)(digest(1)).updated(i, new Array[Byte](n))
+      build(ids(0), ids(1), ids(2), ids(3), Array.emptyByteArray) shouldBe
+        Left(WrongDigestLength(fields(i), 32, n))
+    }
+    val d = digest(1)
+    val limit = Int.MaxValue - 159
+    build(d, d, d, d, Array.emptyByteArray, limit).isRight shouldBe true
+    build(d, d, d, d, Array.emptyByteArray, limit + 1) shouldBe Left(InvalidPayloadMaximum(limit + 1))
+  }
+
   test("rejects null inputs, wrong digest lengths, and oversized payloads") {
     val d = digest(1)
     val empty = Array.emptyByteArray

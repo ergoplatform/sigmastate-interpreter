@@ -11,14 +11,16 @@ import org.ergoplatform.sdk.{
 }
 import org.ergoplatform.sdk.wallet.protocol.context.CBlockchainStateContext
 import org.ergoplatform.validation.ValidationRules
+import org.ergoplatform.validation.ValidationRules.CheckDeserializedScriptType
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import scorex.crypto.hash.Blake2b256
-import sigma.VersionContext
+import sigma.{Colls, SigmaTreeDepthExceeded, VersionContext}
 import sigma.ast.SCollection.SByteArray
 import sigma.ast._
-import sigma.ast.syntax.SigmaPropValue
-import sigma.data.{AvlTreeData, TrivialProp}
+import sigma.ast.syntax.{BoolValue, SigmaPropValue, TrueSigmaProp}
+import sigma.crypto.CryptoConstants
+import sigma.data.{AvlTreeData, CAND, CollOverArray, ProveDlog, SigmaBoolean, TrivialProp}
 import sigma.exceptions.{
   CostLimitException,
   OpcodeUnavailableException,
@@ -27,13 +29,16 @@ import sigma.exceptions.{
   StarkUnsupportedFutureGenerationException
 }
 import sigma.interpreter.ContextExtension
-import sigma.serialization.ValueSerializer
+import sigma.serialization.{ErgoTreeSerializer, ValueSerializer}
 import sigma.stark.ErgoStarkStatement
 import sigma.validation.{ChangedRule, ValidationException}
 import sigmastate.crypto.DLogProtocol.DLogProverInput
 import sigmastate.helpers.TestingHelpers.createBox
 import sigmastate.helpers.{ErgoLikeContextTesting, ErgoLikeTestInterpreter}
 import sigmastate.interpreter.Interpreter._
+import sigmastate.interpreter.{CErgoTreeEvaluator, CostAccumulator}
+
+import scala.util.Failure
 
 class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
   import StarkVerificationCapability._
@@ -144,6 +149,514 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       .withCostLimit(costLimit)
       .withStarkVerificationCapability(capability)
     interpreter.fullReduction(tree, ctx)
+  }
+
+  private val purposes = Seq(HistoricalBlockValidation, AdmissionValidation, CandidateConstruction, ProverReduction)
+
+  private def fragment(value: Value[SType]) =
+    ByteArrayConstant(VersionContext.withVersions(4, 4) { ValueSerializer.serialize(value) })
+
+  private def prepare(
+      tree: ErgoTree,
+      capability: StarkVerificationCapability = Unavailable,
+      extension: ContextExtension = ContextExtension.empty,
+      registers: ErgoBox.AdditionalRegisters = Map.empty) = {
+    val box = createBox(1000000L, tree, additionalRegisters = registers)
+    val ctx = ErgoLikeContextTesting.dummy(box, 4)
+      .withExtension(extension)
+      .withStarkVerificationCapability(capability)
+    val Right(preflight) = interpreter.testPreflightFullReduction(tree, ctx)
+    preflight
+  }
+
+  private def staticId(id: StarkProfileIdClassification): Vector[Byte] = id match {
+    case s: StaticStarkProfileId => s.bytes.toVector
+    case other                   => fail(s"expected a static profile ID, got $other")
+  }
+
+  test("1.3, 3.1: visit original nested defaults bottom-up, then scan root and shadows once") {
+    val inner = DeserializeRegister(ErgoBox.R5, SBoolean, Some(DeserializeContext(7, SBoolean)))
+    val tree = v4Tree(DeserializeRegister(ErgoBox.R4, SBoolean, Some(inner)).toSigmaProp)
+    val ext = ContextExtension(Map(7.toByte -> fragment(executableNode(digest(3)))))
+    val r4 = fragment(executableNode(digest(1)))
+    val r5 = fragment(executableNode(digest(2)))
+    val registers: ErgoBox.AdditionalRegisters = Map(ErgoBox.R4 -> r4, ErgoBox.R5 -> r5)
+    val p = prepare(tree, Unavailable, ext, registers)
+    val ids = p.plan.occurrences.map(o => staticId(o.profileId))
+    ids shouldBe Vector(1, 3, 2).map(i => digest(i).toVector)
+    an[OpcodeUnavailableException] should be thrownBy interpreter.testContinueFullReduction(p)
+
+    val runtime = new RecordingRuntime(digest(3))
+    val absent = prepare(tree, activeSnapshot(runtime), ext)
+    absent.plan.occurrences.size shouldBe 1
+    interpreter.testContinueFullReduction(absent).value shouldBe TrivialProp.TrueProp
+    runtime.calls shouldBe 1
+
+    val badInner: ErgoBox.AdditionalRegisters = Map(ErgoBox.R4 -> r4, ErgoBox.R5 -> fragment(IntConstant(42)))
+    val ex = the[RuntimeException] thrownBy prepare(tree, Unavailable, ext, badInner)
+    ex.getMessage should include("expected deserialized value to have type SBoolean")
+  }
+
+  test("1.3: an inserted register stays unresolved and missing sites fail only when evaluated") {
+    val site = DeserializeContext(7, SBoolean)
+    val reg = DeserializeRegister(ErgoBox.R4, SBoolean)
+    val ext = ContextExtension(Map(7.toByte -> fragment(reg)))
+    val registers: ErgoBox.AdditionalRegisters = Map(ErgoBox.R4 -> fragment(executableNode(digest(1))))
+    val inserted = prepare(v4Tree(site.toSigmaProp), Unavailable, ext, registers)
+    inserted.plan.occurrences shouldBe empty
+    val error = the[RuntimeException] thrownBy interpreter.testContinueFullReduction(inserted)
+    error.getMessage should include("DeserializeRegister")
+
+    for (node <- Seq(site, reg)) {
+      val dead = If(TrueLeaf, TrueLeaf, node).toSigmaProp
+      runV4(dead, Unavailable).value shouldBe TrivialProp.TrueProp
+      an[RuntimeException] should be thrownBy runV4(node.toSigmaProp, Unavailable)
+    }
+    val shadow = DeserializeRegister(ErgoBox.R4, SBoolean, Some(site))
+    runV4(shadow.toSigmaProp, Unavailable, registers = Map(ErgoBox.R4 -> fragment(TrueLeaf)))
+      .value shouldBe TrivialProp.TrueProp
+  }
+
+  test("1.3: wrong fragment results fail during substitution even in dead or shadowed defaults") {
+    val site = DeserializeContext(7, SBoolean)
+    val reg = DeserializeRegister(ErgoBox.R4, SBoolean, Some(site))
+    val dead = If(TrueLeaf, TrueLeaf, reg).toSigmaProp
+    val bad = fragment(IntConstant(42))
+    for (version <- Seq[Byte](3, 4)) {
+      val tree = ErgoTree.fromProposition(ErgoTree.defaultHeaderWithVersion(version), dead)
+      def reduce(r4: EvaluatedValue[_ <: SType], ext: ContextExtension = ContextExtension.empty) = {
+        val box = createBox(1000000L, tree, additionalRegisters = Map(ErgoBox.R4 -> r4))
+        interpreter.fullReduction(tree, ErgoLikeContextTesting.dummy(box, version).withExtension(ext))
+      }
+      val wrongResult = the[RuntimeException] thrownBy reduce(bad)
+      wrongResult.getMessage should include("expected deserialized value to have type SBoolean")
+      val wrongDefault = the[ValidationException] thrownBy
+        reduce(fragment(TrueLeaf), ContextExtension(Map(7.toByte -> bad)))
+      wrongDefault.rule shouldBe CheckDeserializedScriptType
+      // An Int container leaves the site unresolved, unlike bytes encoding an Int.
+      reduce(IntConstant(42)).value shouldBe TrivialProp.TrueProp
+    }
+  }
+
+  test("1.3: context and register fragments read one value but pay for all bytes") {
+    val padded = ByteArrayConstant(Array[Byte](0x7f, 0xb9.toByte))
+    val site = DeserializeContext(7, SBoolean)
+    val reg = DeserializeRegister(ErgoBox.R4, SBoolean)
+    for (node <- Seq(site, reg)) {
+      val tree = v4Tree(node.toSigmaProp)
+      val ext = ContextExtension(Map(7.toByte -> padded))
+      val p = prepare(tree, Unavailable, ext, Map(ErgoBox.R4 -> padded))
+      p.plan.occurrences shouldBe empty
+      p.preflightBlockCost shouldBe 2L * (tree.bytes.length + 2)
+      interpreter.testContinueFullReduction(p).value shouldBe TrivialProp.TrueProp
+    }
+  }
+
+  test("1.3: a fragment cannot import a constant placeholder from the enclosing tree") {
+    val site = DeserializeContext(7, SBoolean)
+    val reg = DeserializeRegister(ErgoBox.R4, SBoolean)
+    val outer = executableNode(digest(1))
+    val placeholder = ConstantPlaceholder(0, SBoolean)
+    val injected = outer.copy(profileId = ConstantPlaceholder(0, SByteArray))
+    for (node <- Seq(site, reg); value <- Seq(placeholder, injected)) {
+      val first = if (value == placeholder) TrueLeaf else EQ(ByteArrayConstant(digest(1)), inaccessibleBytes)
+      val tree = v4Tree(If(first, node, FalseLeaf).toSigmaProp)
+      tree.constants.head.tpe shouldBe (if (value == placeholder) SBoolean else SByteArray)
+      val bytes = fragment(value)
+      val ext = ContextExtension(Map(7.toByte -> bytes))
+      an[IndexOutOfBoundsException] should be thrownBy
+        prepare(tree, Unavailable, ext, Map(ErgoBox.R4 -> bytes))
+    }
+  }
+
+  test("2.1, 3.3: hash the original SELF proposition even when the size encoding normalizes") {
+    val runtime = new RecordingRuntime(digest(1))
+    val codec = ErgoTreeSerializer.DefaultSerializer
+    val canonical = v4Tree(executableNode(digest(1)).toSigmaProp).bytes
+    canonical(1) should be >= 0.toByte
+    val wire = Array(canonical(0), (canonical(1) | 0x80).toByte, 0.toByte) ++ canonical.drop(2)
+    val tree = VersionContext.withVersions(4, 4) { codec.deserializeErgoTree(wire) }
+    tree.bytes shouldBe wire
+    codec.serializeErgoTree(tree) shouldBe canonical
+    val p = prepare(tree, activeSnapshot(runtime))
+    interpreter.testContinueFullReduction(p).value shouldBe TrivialProp.TrueProp
+    runtime.calls shouldBe 1
+    runtime.observedStatement.slice(123, 155) shouldBe Blake2b256.hash(wire)
+    runtime.observedStatement.slice(123, 155) should not be Blake2b256.hash(canonical)
+  }
+
+  test("3.1: inline and segregated profiles follow left-to-right preorder without evaluation") {
+    val id = ByteArrayConstant(digest(1))
+    val dynamic = callNode(If(TrueLeaf, id, id))
+    val malformed = Seq(31, 33).map(n => callNode(ByteArrayConstant(new Array[Byte](n))))
+    val nested = executableNode(digest(2)).copy(programId = If(dynamic, id, id))
+    val prop = If(executableNode(digest(1)), nested, BinOr(malformed.head, malformed.last)).toSigmaProp
+    val inline = ErgoTree.withoutSegregation(ErgoTree.defaultHeaderWithVersion(4), prop)
+    val segregated = v4Tree(prop)
+    segregated.isConstantSegregation shouldBe true
+    for (tree <- Seq(inline, segregated)) {
+      val ids = prepare(tree).plan.occurrences.map(_.profileId)
+      ids.take(2).map(staticId) shouldBe Vector(digest(1).toVector, digest(2).toVector)
+      ids.drop(2) shouldBe Vector(DynamicStarkProfileId, MalformedStarkProfileId, MalformedStarkProfileId)
+    }
+  }
+
+  test("3.1: an in-memory profile placeholder without a slot is malformed") {
+    val call = executableNode(digest(1)).copy(profileId = ConstantPlaceholder(0, SByteArray))
+    val tree = ErgoTree.withoutSegregation(ErgoTree.defaultHeaderWithVersion(4), call.toSigmaProp)
+    prepare(tree).plan.occurrences.map(_.profileId) shouldBe Vector(MalformedStarkProfileId)
+  }
+
+  test("3.1: scan lambda bodies even for an empty collection and run only live bodies") {
+    val predicate = FuncValue(Vector((1, SBoolean)), executableNode(digest(1)))
+    for (items <- Seq(Vector.empty[BoolValue], Vector[BoolValue](TrueLeaf))) {
+      val runtime = new RecordingRuntime(digest(1))
+      val expr = Exists(ConcreteCollection(items, SBoolean), predicate).toSigmaProp
+      an[OpcodeUnavailableException] should be thrownBy runV4(expr, Unavailable)
+      val res = runV4(expr, activeSnapshot(runtime))
+      res.value shouldBe (if (items.isEmpty) TrivialProp.FalseProp else TrivialProp.TrueProp)
+      runtime.calls shouldBe items.size
+    }
+  }
+
+  test("3.1: preflight uses an iterative scan even for a deep in-memory expression") {
+    val call: BoolValue = executableNode(digest(1))
+    val deep = (1 to 10000).foldLeft(call)((node, _) => LogicalNot(node))
+    val header = ErgoTree.setRequiredBits(ErgoTree.defaultHeaderWithVersion(4))
+    // Isolate the walk from the wire reader's independent depth limit.
+    val tree = ErgoTree(header, ErgoTree.EmptyConstants, Right(deep.toSigmaProp),
+      Array[Byte](header, 2, 8, 0xd3.toByte), Some(false), Some(false))
+    val box = createBox(1000000L, v4Tree(TrueSigmaProp))
+    val Right(p) = interpreter.testPreflightFullReduction(tree, ErgoLikeContextTesting.dummy(box, 4))
+    p.plan.occurrences.size shouldBe 1
+  }
+
+  test("3.2: cover every purpose and generation relation for empty, known and unknown plans") {
+    val runtime = new RecordingRuntime(digest(1))
+    val entries = Vector(right(active(runtime, 20)), right(quarantined(digest(2))))
+    val known = executableNode(digest(1))
+    val q = executableNode(digest(2))
+    val unknown = executableNode(digest(3))
+    val malformed = callNode(ByteArrayConstant(Array.emptyByteArray))
+    val id = ByteArrayConstant(digest(1))
+    val dynamic = callNode(If(TrueLeaf, id, id))
+    val plans = Seq(
+      ("empty", FalseLeaf, true),
+      ("active", known, true),
+      ("quarantined", q, true),
+      ("both known", BinOr(known, q), true),
+      ("absent", unknown, false),
+      ("malformed", malformed, false),
+      ("dynamic", dynamic, false),
+      ("mixed", BinOr(known, unknown), false))
+    for ((name, body, allKnown) <- plans) {
+      // If user code runs, every row returns false without dispatching.
+      val prop = If(TrueLeaf, FalseLeaf, body).toSigmaProp
+      val ordinary = runV4(prop, right(snapshot(ChainDomainId, 2, TransitionId,
+        HistoricalBlockValidation, 15, entries)))
+      ordinary.value shouldBe TrivialProp.FalseProp
+      if (name == "empty") runV4(prop, Unavailable) shouldBe ordinary
+      else an[OpcodeUnavailableException] should be thrownBy runV4(prop, Unavailable)
+
+      for (purpose <- purposes; g <- 2 to 4) {
+        val snap = right(snapshot(ChainDomainId, g, 3, TransitionId, purpose, 15, entries))
+        withClue(s"plan=$name purpose=$purpose generation=$g: ") {
+          if (name == "empty" || g <= 3) runV4(prop, snap) shouldBe ordinary
+          else if (purpose != HistoricalBlockValidation) {
+            val ex = the[StarkUnsupportedFutureGenerationException] thrownBy runV4(prop, snap)
+            ex.starkGeneration shouldBe 4
+            ex.maxSupportedGeneration shouldBe 3
+          } else if (allKnown) runV4(prop, snap) shouldBe ordinary
+          else runV4(prop, snap) shouldBe ReductionResult(TrivialProp.TrueProp, 0L)
+        }
+      }
+    }
+    runtime.calls shouldBe 0
+  }
+
+  test("3.2: supported generations execute every live occurrence for each purpose") {
+    val call = executableNode(digest(1))
+    for (purpose <- purposes; generation <- Seq(2, 3)) {
+      val runtime = new RecordingRuntime(digest(1), result = false)
+      val snap = activeSnapshot(runtime, purpose = purpose, starkGen = generation, maxSupportedGen = 3)
+      runV4(BinOr(call, call).toSigmaProp, snap).value shouldBe TrivialProp.FalseProp
+      runtime.calls shouldBe 2
+    }
+  }
+
+  test("3.2: stale history skips earlier user logic at the exact substitution cost") {
+    val runtime = new RecordingRuntime(digest(1), result = false)
+    val stale = activeSnapshot(runtime, starkGen = 3, maxSupportedGen = 2)
+    val unknown = fragment(executableNode(digest(2)))
+    val ext = ContextExtension(Map(7.toByte -> unknown))
+    val tree = v4Tree(BinOr(executableNode(digest(1)), DeserializeContext(7, SBoolean)).toSigmaProp)
+    val p = prepare(tree, stale, ext)
+    val expected = 2L * (tree.bytes.length + unknown.value.length)
+    p.preflightBlockCost shouldBe expected
+    interpreter.testContinueFullReduction(p) shouldBe ReductionResult(TrivialProp.TrueProp, expected)
+    runtime.calls shouldBe 0
+  }
+
+  test("1.3, 3.2: check tree, default and register cost limits before stale fallback") {
+    val site = DeserializeContext(7, SBoolean)
+    val tree = v4Tree(DeserializeRegister(ErgoBox.R4, SBoolean, Some(site)).toSigmaProp)
+    val unknown = fragment(executableNode(digest(2)))
+    val r4 = fragment(FalseLeaf)
+    val box = createBox(1000000L, tree, additionalRegisters = Map(ErgoBox.R4 -> r4))
+    val stale = activeSnapshot(new RecordingRuntime(digest(1)), starkGen = 3, maxSupportedGen = 2)
+    val ctx = ErgoLikeContextTesting.dummy(box, 4)
+      .withExtension(ContextExtension(Map(7.toByte -> unknown)))
+      .withStarkVerificationCapability(stale).withInitCost(3L)
+    val totals = Seq(tree.bytes.length, unknown.value.length, r4.value.length).scanLeft(3L)(_ + 2L * _).tail
+    for (boundary <- totals; limit <- (boundary - 1) to (boundary + 1)) {
+      def reduce() = interpreter.fullReduction(tree, ctx.withCostLimit(limit))
+      totals.find(_ > limit) match {
+        case Some(refused) =>
+          val ex = the[CostLimitException] thrownBy reduce()
+          ex.estimatedCost shouldBe refused
+        case None => reduce() shouldBe ReductionResult(TrivialProp.TrueProp, totals.last)
+      }
+    }
+  }
+
+  private def constantCall(sizes: Int*): VerifyStark = {
+    val items = sizes.map(n => ByteArrayConstant(new Array[Byte](n))).toIndexedSeq
+    val proof = CollectionConstant[SByteArray](ConcreteCollection(items, SByteArray).value, SByteArray)
+    executableNode(digest(1)).copy(proofChunks = proof)
+  }
+
+  private def evaluate(expr: Value[SType], snap: Snapshot, meter: CostAccumulator): Any = {
+    val box = createBox(1000000L, v4Tree(TrueSigmaProp))
+    val ctx = ErgoLikeContextTesting.dummy(box, 4).withErgoTreeVersion(4)
+    VersionContext.withVersions(4, 4) {
+      CErgoTreeEvaluator.eval(ctx.toSigmaContext(), meter, ErgoTree.EmptyConstants, expr,
+        CErgoTreeEvaluator.DefaultEvalSettings, snap)._1
+    }
+  }
+
+  test("3.3: charge each phase once and check one JIT unit below, at and above each limit") {
+    val runtime = new RecordingRuntime(digest(1))
+    val snap = activeSnapshot(runtime, dispatchJit = 15, fixedJit = 20)
+    val expr = constantCall(3).toSigmaProp
+    // Profile, dispatch, fixed, program, payload, chunks, Boolean conversion.
+    val steps = Vector(5, 15, 20, 5, 5, 5, 15)
+    val totals = steps.scanLeft(0)(_ + _).tail
+    for (boundary <- totals; limit <- (boundary - 1) to (boundary + 1)) {
+      val charges = Vector.newBuilder[Int]
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(limit))) {
+        override def add(cost: JitCost): Unit = {
+          charges += cost.value
+          super.add(cost)
+        }
+      }
+      runtime.calls = 0
+      withClue(s"limit=$limit: ") {
+        totals.find(_ > limit) match {
+          case Some(refused) =>
+            val ex = the[CostLimitException] thrownBy evaluate(expr, snap, meter)
+            ex.estimatedCost shouldBe refused
+            meter.totalCost.value shouldBe refused
+            charges.result() shouldBe steps.take(totals.indexOf(refused) + 1)
+          case None =>
+            evaluate(expr, snap, meter) shouldBe TrueSigmaProp.value
+            meter.totalCost.value shouldBe 70
+            charges.result() shouldBe steps
+        }
+        runtime.calls shouldBe (if (limit >= 55) 1 else 0)
+      }
+    }
+  }
+
+  test("3.3: enforce the unrounded cumulative charge before reporting block units") {
+    val runtime = new RecordingRuntime(digest(1))
+    val tree = ErgoTree.withoutSegregation(ErgoTree.defaultHeaderWithVersion(4), constantCall(3).toSigmaProp)
+    val box = createBox(1000000L, tree)
+    for (fixed <- Seq(23, 24); initial <- Seq(0L, 3L); limit <- 6L to 8L) {
+      val snap = activeSnapshot(runtime, dispatchJit = 11, fixedJit = fixed)
+      val ctx = ErgoLikeContextTesting.dummy(box, 4).withStarkVerificationCapability(snap)
+        .withInitCost(initial).withCostLimit(initial + limit)
+      val total = 35 + 11 + fixed
+      if (limit == 6) {
+        val ex = the[CostLimitException] thrownBy interpreter.fullReduction(tree, ctx)
+        ex.estimatedCost shouldBe initial * 10 + total
+      } else {
+        interpreter.fullReduction(tree, ctx) shouldBe ReductionResult(TrivialProp.TrueProp, initial + total / 10)
+      }
+    }
+  }
+
+  test("3.3: a representable dispatch plus fixed price still checks cumulative JIT overflow") {
+    val runtime = new RecordingRuntime(digest(1))
+    val snap = activeSnapshot(runtime, dispatchJit = 1, fixedJit = Int.MaxValue - 1)
+    val meter = new CostAccumulator(JitCost(0), None)
+    an[ArithmeticException] should be thrownBy evaluate(constantCall(3), snap, meter)
+    meter.totalCost.value shouldBe 6
+    runtime.calls shouldBe 0
+  }
+
+  test("3.3, 4.1: stop at the first invalid argument and charge only reached phases") {
+    val runtime = new RecordingRuntime(digest(1))
+    val active = activeSnapshot(runtime, dispatchJit = 15, fixedJit = 20)
+    val baseline = right(snapshot(ChainDomainId, 1, TransitionId, HistoricalBlockValidation, 15, Vector.empty))
+    val profile = ByteArrayConstant(digest(1))
+    def reject(node: VerifyStark, cost: Int, snap: Snapshot = active): Unit = {
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(cost)))
+      evaluate(node, snap, meter) shouldBe false
+      meter.totalCost.value shouldBe cost
+      runtime.calls shouldBe 0
+    }
+
+    // Unreached children read missing variables and would throw.
+    reject(callNode(profile), 20, baseline)
+    reject(callNode(ByteArrayConstant(digest(2))), 20)
+    for (n <- Seq(0, 31, 33)) {
+      val bad = ByteArrayConstant(new Array[Byte](n))
+      reject(callNode(bad), 20)
+      reject(callNode(profile, bad), 45)
+    }
+    reject(callNode(profile, ByteArrayConstant(digest(9)), ByteArrayConstant(new Array[Byte](4))), 50)
+    reject(constantCall(2), 55)
+    reject(constantCall(4), 55)
+    for (n <- Seq(0, 2, 3)) {
+      val payload = Array.tabulate[Byte](n)(_.toByte)
+      val node = constantCall(3).copy(applicationPayload = ByteArrayConstant(payload))
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(55)))
+      evaluate(node, active, meter) shouldBe true
+      meter.totalCost.value shouldBe 55
+      runtime.observedStatement.drop(159) shouldBe payload
+    }
+    runtime.calls shouldBe 3
+  }
+
+  test("2.2, 3.3: reject malformed chunks after precharge and deliver only canonical arrays") {
+    val runtime = new RecordingRuntime(digest(1), minBytes = 1, maxBytes = 65536)
+    val snap = activeSnapshot(runtime, dispatchJit = 15, fixedJit = 20)
+    val valid = Seq(Seq(1), Seq(65534), Seq(65535), Seq(65535, 1))
+    val invalid = Seq(Seq.empty[Int], Seq(0), Seq(65536), Seq(0, 1), Seq(65534, 1), Seq(65535, 0), Seq(65535, 2))
+    for (sizes <- valid ++ invalid) {
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(55)))
+      val accepted = valid.contains(sizes)
+      runtime.calls = 0
+      withClue(s"chunks=$sizes: ") {
+        evaluate(constantCall(sizes: _*), snap, meter) shouldBe accepted
+        meter.totalCost.value shouldBe 55
+        runtime.calls shouldBe (if (accepted) 1 else 0)
+        if (accepted) runtime.observedChunks.map(_.length).toSeq shouldBe sizes
+      }
+    }
+  }
+
+  test("3.3, 5.3: verifier failures propagate unchanged through verify and negation") {
+    val errors = Seq(
+      new IllegalStateException("verifier"),
+      new StarkProfileRuntimeException("profile"),
+      new CostLimitException(17L, "verifier limit"),
+      new InternalError("host"),
+      new OutOfMemoryError("allocation"),
+      new StackOverflowError("stack"))
+    for (error <- errors; negate <- Seq(false, true)) {
+      val runtime = new RecordingRuntime(digest(1), thrown = error)
+      val call = executableNode(digest(1))
+      val tree = v4Tree((if (negate) LogicalNot(call) else call).toSigmaProp)
+      val box = createBox(1000000L, tree)
+      val ctx = ErgoLikeContextTesting.dummy(box, 4).withStarkVerificationCapability(activeSnapshot(runtime))
+      def verify() = interpreter.verify(emptyEnv, tree, ctx, Array.emptyByteArray, Array.emptyByteArray)
+      withClue(s"failure=${error.getClass.getSimpleName} negate=$negate: ") {
+        error match {
+          case fatal: VirtualMachineError =>
+            val observed = intercept[VirtualMachineError](verify())
+            (observed eq fatal) shouldBe true
+          case _ => verify() shouldBe Failure(error)
+        }
+        runtime.calls shouldBe 1
+      }
+    }
+  }
+
+  test("3.3, 5.3: negate deterministic verifier results and absent profiles") {
+    for (result <- Seq(false, true); negate <- Seq(false, true)) {
+      val runtime = new RecordingRuntime(digest(1), result = result)
+      val snap = activeSnapshot(runtime)
+      def check(call: VerifyStark, expected: Boolean): Unit = {
+        val expr = if (negate) LogicalNot(call) else call
+        runV4(expr.toSigmaProp, snap).value shouldBe
+          (if (expected != negate) TrivialProp.TrueProp else TrivialProp.FalseProp)
+      }
+      check(executableNode(digest(1)), result)
+      check(callNode(ByteArrayConstant(digest(2))), expected = false)
+      runtime.calls shouldBe 1
+    }
+  }
+
+  test("3.3: dispatch is charged before quarantine, with no fixed charge") {
+    val id = digest(2)
+    val snap = right(snapshot(ChainDomainId, 2, TransitionId, HistoricalBlockValidation,
+      15, Vector(right(quarantined(id)))))
+    for (limit <- 19 to 21) {
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(limit)))
+      def run() = evaluate(callNode(ByteArrayConstant(id)), snap, meter)
+      if (limit < 20) an[CostLimitException] should be thrownBy run()
+      else an[StarkProfileQuarantinedException] should be thrownBy run()
+      meter.totalCost.value shouldBe 20
+    }
+  }
+
+  test("3.3, 5.2: quarantine propagates through negation, SigmaOr, OR and AtLeast") {
+    val id = digest(0x80)
+    val q = callNode(ByteArrayConstant(id))
+    val entries = Vector(right(quarantined(id)))
+    val eager = Seq(q.toSigmaProp, LogicalNot(q).toSigmaProp,
+      SigmaOr(Vector(TrueSigmaProp, q.toSigmaProp)),
+      OR(ConcreteCollection(Vector(TrueLeaf, q), SBoolean)).toSigmaProp,
+      AtLeast(IntConstant(1), ConcreteCollection(Vector(TrueSigmaProp, q.toSigmaProp), SSigmaProp)))
+    for (g <- Seq(2, 3); prop <- eager) {
+      val snap = right(snapshot(ChainDomainId, g, 2, TransitionId, HistoricalBlockValidation, 15, entries))
+      val ex = the[StarkProfileQuarantinedException] thrownBy runV4(prop, snap)
+      ex.profileIdHex shouldBe ("80" + "00" * 31)
+    }
+  }
+
+  test("5.2: lazy recovery skips quarantine only after whole-input policy succeeds") {
+    val id = digest(2)
+    val q = callNode(ByteArrayConstant(id))
+    val entries = Vector(right(quarantined(id)))
+    val recovery = GT(Height, IntConstant(-1))
+    val lazyPaths = Seq(If(recovery, TrueSigmaProp, q.toSigmaProp), BinOr(recovery, q).toSigmaProp)
+    for (prop <- lazyPaths) {
+      an[OpcodeUnavailableException] should be thrownBy runV4(prop, Unavailable)
+      for (purpose <- purposes) {
+        val supported = right(snapshot(ChainDomainId, 2, 2, TransitionId, purpose, 15, entries))
+        runV4(prop, supported).value shouldBe TrivialProp.TrueProp
+        val stale = right(snapshot(ChainDomainId, 3, 2, TransitionId, purpose, 15, entries))
+        if (purpose == HistoricalBlockValidation)
+          runV4(prop, stale) shouldBe runV4(prop, supported)
+        else
+          an[StarkUnsupportedFutureGenerationException] should be thrownBy runV4(prop, stale)
+      }
+    }
+    val snap = right(snapshot(ChainDomainId, 2, TransitionId, HistoricalBlockValidation, 15, entries))
+    val early = GT(Height, IntConstant(0))
+    an[StarkProfileQuarantinedException] should be thrownBy runV4(If(early, TrueLeaf, q).toSigmaProp, snap)
+    an[StarkProfileQuarantinedException] should be thrownBy runV4(BinOr(early, q).toSigmaProp, snap)
+  }
+
+  test("3.3: inspect malformed profile length immediately after dispatch") {
+    val snap = activeSnapshot(new RecordingRuntime(digest(1)), dispatchJit = 15)
+    for (n <- Seq(31, 33)) {
+      val meter = new CostAccumulator(JitCost(0), Some(JitCost(20)))
+      // The binary search also rejects short and long keys. A false result alone misses a skipped check.
+      var checkedAt = -1
+      val bytes = new CollOverArray[Byte](new Array[Byte](n), Colls) {
+        override def length: Int = {
+          checkedAt = meter.totalCost.value
+          super.length
+        }
+      }
+      val node = callNode(ByteArrayConstant(bytes))
+      checkedAt = -1
+      evaluate(node, snap, meter) shouldBe false
+      checkedAt shouldBe 20
+    }
   }
 
   test("ordinary v4 script without VerifyStark runs even with Unavailable capability (wallet compatibility)") {
@@ -627,5 +1140,45 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       builderSigned.ergoTx.messageToSign).get
     verified shouldBe true
     verifierRuntime.calls shouldBe 1
+  }
+
+  test("v4 fullReduction and continueFullReduction enforce SigmaBoolean depth and size limits") {
+    val pk = ProveDlog(CryptoConstants.dlogGroup.generator)
+    var overDepth: SigmaBoolean = pk
+    (1 to SigmaBoolean.MaxDepth).foreach(_ => overDepth = CAND(Seq(overDepth, pk)))
+    overDepth.depth shouldBe (SigmaBoolean.MaxDepth + 1)
+
+    var sizeChecks = 0
+    val sizeTrackedLeaf: SigmaBoolean = new ProveDlog(CryptoConstants.dlogGroup.generator) {
+      override def size: Int = {
+        sizeChecks += 1
+        super.size
+      }
+    }
+
+    val header = ErgoTree.setRequiredBits(ErgoTree.defaultHeaderWithVersion(VersionContext.StarkVerificationVersion))
+    val box = createBox(1000000L, v4Tree(TrueSigmaProp))
+    val ctx = ErgoLikeContextTesting.dummy(box, activatedVersion = VersionContext.StarkVerificationVersion)
+
+    val overDepthTree = ErgoTree(
+      header, ErgoTree.EmptyConstants, Right(SigmaPropConstant(overDepth)),
+      Array[Byte](header, 2, 8, 0xd3.toByte), Some(false), Some(false))
+    val sizeTrackedTree = ErgoTree(
+      header, ErgoTree.EmptyConstants, Right(SigmaPropConstant(sizeTrackedLeaf)),
+      Array[Byte](header, 2, 8, 0xd3.toByte), Some(false), Some(false))
+
+    a[SigmaTreeDepthExceeded] should be thrownBy interpreter.fullReduction(overDepthTree, ctx)
+    val Right(depthPreflight) = interpreter.testPreflightFullReduction(overDepthTree, ctx)
+    a[SigmaTreeDepthExceeded] should be thrownBy interpreter.testContinueFullReduction(depthPreflight)
+
+    sizeChecks = 0
+    interpreter.fullReduction(sizeTrackedTree, ctx).value shouldBe sizeTrackedLeaf
+    sizeChecks shouldBe 1
+
+    sizeChecks = 0
+    val Right(sizePreflight) = interpreter.testPreflightFullReduction(sizeTrackedTree, ctx)
+    sizeChecks shouldBe 0
+    interpreter.testContinueFullReduction(sizePreflight).value shouldBe sizeTrackedLeaf
+    sizeChecks shouldBe 1
   }
 }

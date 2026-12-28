@@ -1,8 +1,9 @@
 package sigma.serialization
 
-import org.ergoplatform.validation.ValidationRules.CheckValidOpCode
+import org.ergoplatform.validation.ValidationRules.{CheckHeaderSizeBit, CheckValidOpCode}
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.propspec.AnyPropSpec
+import scorex.util.encode.Base16
 import sigma.VersionContext
 import sigma.ast.SCollection.SByteArray
 import sigma.ast._
@@ -24,6 +25,68 @@ class VerifyStarkSerializerSpec extends AnyPropSpec with Matchers {
     VersionContext.withVersions(4, 4) {
       ValueSerializer.serialize(verifyStark)
     }
+
+  private val body = Base16.decode(
+    "d1b983010e0e030102030e0204050e20" + "06" * 32 + "0e20" + "07" * 32).get
+
+  property("1.1: the v4 wire vector has four ordered children and no extra fields") {
+    val wire = Array[Byte](0x0c, 0x52) ++ body
+    val codec = ErgoTreeSerializer.DefaultSerializer
+    val tree = ErgoTree.withoutSegregation(ErgoTree.defaultHeaderWithVersion(4), verifyStark.toSigmaProp)
+    codec.serializeErgoTree(tree) shouldBe wire
+    VersionContext.withVersions(4, 4) {
+      codec.deserializeErgoTree(wire).toProposition(replaceConstants = false) shouldBe verifyStark.toSigmaProp
+    }
+  }
+
+  property("1.2.1: check size, activation and the B9 gate for every three-bit version") {
+    val codec = ErgoTreeSerializer.DefaultSerializer
+    for (activated <- 0 to 7; version <- 0 to 7; sized <- Seq(false, true)) {
+      val header = if (sized) Array((8 | version).toByte, body.length.toByte) else Array(version.toByte)
+      val wire = header ++ body
+      withClue(s"activated=$activated version=$version sized=$sized: ") {
+        VersionContext.withVersions(activated.toByte, activated.toByte) {
+          def decode() = codec.deserializeErgoTree(wire)
+          if (!sized && version != 0) {
+            val ex = the[ValidationException] thrownBy decode()
+            ex.rule shouldBe CheckHeaderSizeBit
+          } else if (activated >= 2 && version > activated) {
+            val ex = the[SerializerException] thrownBy decode()
+            ex.getCause shouldBe a[IllegalArgumentException]
+          } else if (!sized) {
+            val ex = the[SerializerException] thrownBy decode()
+            val ve = ex.getCause.asInstanceOf[ValidationException]
+            ve.rule shouldBe CheckValidOpCode
+            ve.args shouldBe Seq(OpCodes.VerifyStarkCode)
+          } else if (version < 4) {
+            val tree = decode()
+            val Left(UnparsedErgoTree(_, ve)) = tree.root
+            ve.rule shouldBe CheckValidOpCode
+            ve.args shouldBe Seq(OpCodes.VerifyStarkCode)
+            codec.serializeErgoTree(tree) shouldBe wire
+          } else {
+            val tree = decode()
+            tree.version shouldBe version
+            tree.toProposition(replaceConstants = false) shouldBe verifyStark.toSigmaProp
+            codec.serializeErgoTree(tree) shouldBe wire
+          }
+        }
+      }
+    }
+  }
+
+  property("1.2.1: a single mistyped child fails the whole v4+ wire decode") {
+    val children = Vector("83010e0e03010203", "0e020405", "0e20" + "06" * 32, "0e20" + "07" * 32)
+    for (version <- 4 to 7; slot <- children.indices) {
+      val bad = Base16.decode("d1b9" + children.updated(slot, "0400").mkString).get
+      val wire = Array((8 | version).toByte, bad.length.toByte) ++ bad
+      withClue(s"version=$version slot=$slot: ") {
+        VersionContext.withVersions(version.toByte, version.toByte) {
+          an[ConstraintFailed] should be thrownBy ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(wire)
+        }
+      }
+    }
+  }
 
   property("VerifyStark roundtrips cleanly under ErgoTree v4 with exact raw opcode 0xB9") {
     val bytes = v4SerializedNodeBytes()

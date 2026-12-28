@@ -91,7 +91,7 @@ class SigmaCompilerTest extends CompilerTestingCommons with LangTests with Objec
     comp(env, "getVar[Coll[Byte]](10).get") shouldBe GetVarByteArray(10).get
   }
 
-  property("verifyStark compiles under ErgoTree v4 and is rejected by compiler for v0-v3") {
+  property("1.2.3: verifyStark compiles only for v4+ targets in every valid version context") {
     val script =
       "verifyStark(getVar[Coll[Coll[Byte]]](1).get, getVar[Coll[Byte]](2).get, getVar[Coll[Byte]](3).get, getVar[Coll[Byte]](4).get)"
     val expected = VerifyStark(
@@ -101,15 +101,15 @@ class SigmaCompilerTest extends CompilerTestingCommons with LangTests with Objec
       OptionGet(GetVar(4.toByte, SByteArray))
     )
 
-    (0 to 3).foreach { v =>
-      VersionContext.withVersions(3, v.toByte) {
-        val ex = the[TyperException] thrownBy compile(Map.empty, script)
-        ex.getMessage should include("verifyStark requires ErgoTree version 4")
+    for (activated <- 0 to 7; v <- 0 to 7 if activated < 2 || v <= activated) {
+      VersionContext.withVersions(activated.toByte, v.toByte) {
+        if (v < 4) {
+          val ex = the[TyperException] thrownBy compile(Map.empty, script)
+          ex.getMessage should include("verifyStark requires ErgoTree version 4")
+        } else {
+          compile(Map.empty, script) shouldBe expected
+        }
       }
-    }
-
-    VersionContext.withVersions(4, 4) {
-      compile(Map.empty, script) shouldBe expected
     }
   }
 

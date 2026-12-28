@@ -1,6 +1,6 @@
 package sigmastate
 
-import org.ergoplatform.ErgoBox
+import org.ergoplatform.{ErgoBox, ErgoLikeContext}
 import org.ergoplatform.validation.ValidationRules._
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.propspec.AnyPropSpec
@@ -148,6 +148,67 @@ class LegacyVerifyStarkVersionSpecification extends AnyPropSpec with Matchers {
     }
   }
 
+  property("1.2.2: verify rejects every legacy B9 route after rule 1002 changes") {
+    val settings = currentSettings.updated(CheckValidOpCode.id, ChangedRule(Array(OpCodes.VerifyStarkCode)))
+    val injected = ByteArrayConstant(v4Bytes(verifyStark))
+    val extension = ContextExtension(Map(7.toByte -> injected))
+    for (version <- 0 to 3; activated <- 4 to 7) {
+      val act = activated.toByte
+      def reject(t: ErgoTree, ctx: ErgoLikeContext): Unit = {
+        val result = verifier.verify(emptyEnv, t, ctx.withValidationSettings(settings), Array.emptyByteArray, message)
+        withClue(s"version=$version activated=$activated: ") {
+          assertLegacyVersionFailure(version, result.get)
+        }
+      }
+
+      val body = v4Bytes(verifyStark.toSigmaProp)
+      val wire = Array((8 | version).toByte, body.length.toByte) ++ body
+      val unparsed = VersionContext.withVersions(act, version.toByte) {
+        ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(wire)
+      }
+      reject(unparsed, context(unparsed, act))
+
+      val header = ErgoTree.setRequiredBits(ErgoTree.defaultHeaderWithVersion(version.toByte))
+      val direct = ErgoTree(header, ErgoTree.EmptyConstants, Right(verifyStark.toSigmaProp),
+        wire, Some(false), Some(false))
+      reject(direct, syntheticContext(version, act))
+
+      val site = DeserializeContext(7, SBoolean)
+      val fromContext = tree(version, site.toSigmaProp)
+      reject(fromContext, context(fromContext, act, extension))
+      val fromRegister = tree(version, DeserializeRegister(ErgoBox.R4, SBoolean).toSigmaProp)
+      val box = createBox(1000000L, fromRegister, additionalRegisters = Map(ErgoBox.R4 -> injected))
+      reject(fromRegister, ErgoLikeContextTesting.dummy(box, act))
+
+      // Original defaults are visited before the register can shadow them.
+      val nested = tree(version, DeserializeRegister(ErgoBox.R4, SBoolean, Some(site)).toSigmaProp)
+      reject(nested, context(nested, act, extension))
+      val present = createBox(1000000L, nested,
+        additionalRegisters = Map(ErgoBox.R4 -> ByteArrayConstant(v4Bytes(TrueLeaf))))
+      reject(nested, ErgoLikeContextTesting.dummy(present, act).withExtension(extension))
+    }
+  }
+
+  property("1.2.1: historical loading and spend-time version checks are separate") {
+    val body = v4Bytes(verifyStark.toSigmaProp)
+    for (version <- 4 to 7; activated <- 0 to 7) {
+      val wire = Array((8 | version).toByte, body.length.toByte) ++ body
+      val loaded = VersionContext.withVersions(1, 1) {
+        ErgoTreeSerializer.DefaultSerializer.deserializeErgoTree(wire)
+      }
+      val ctx = context(loaded, activated.toByte).withInitCost(7L)
+      val result = verifier.verify(emptyEnv, loaded, ctx, proof, message)
+      withClue(s"version=$version activated=$activated: ") {
+        if (activated <= 4 && version > activated)
+          result.failed.get.getMessage shouldBe s"ErgoTree version $version is higher than activated $activated"
+        else if (version > 4)
+          result.get shouldBe (true -> 7L)
+        else
+          result.failed.get shouldBe a[OpcodeUnavailableException]
+      }
+    }
+  }
+
   property("v4 passes the structural gate and reaches the fail-closed capability boundary") {
     val v4Tree = tree(VersionContext.StarkVerificationVersion, verifyStark.toSigmaProp)
     val failure = the[OpcodeUnavailableException] thrownBy
@@ -171,7 +232,7 @@ class LegacyVerifyStarkVersionSpecification extends AnyPropSpec with Matchers {
     failure.getMessage shouldBe "ErgoTree version 4 is higher than activated 3"
   }
 
-  property("serializer rejects dead branches, lambda bodies, and register defaults containing VerifyStark on v0-v3") {
+  property("1.2.1: serializer rejects B9 in dead branches, lambda bodies and defaults on v0-v3") {
     val deadBranch = If(TrueLeaf, TrueLeaf, verifyStark).toSigmaProp
     val emptyBooleans = ConcreteCollection[SBoolean.type](Vector.empty, SBoolean)
     val lambdaBody = Exists(
@@ -182,10 +243,13 @@ class LegacyVerifyStarkVersionSpecification extends AnyPropSpec with Matchers {
       SBoolean,
       Some(verifyStark)).toSigmaProp
 
-    Seq(deadBranch, lambdaBody, registerDefault).foreach { proposition =>
-      val ve = the[ValidationException] thrownBy unsegregatedTree(3, proposition)
+    for (version <- 0 to 3; proposition <- Seq(deadBranch, lambdaBody, registerDefault)) {
+      val ve = the[ValidationException] thrownBy unsegregatedTree(version, proposition)
       ve.rule shouldBe CheckValidOpCode
       ve.args shouldBe Seq(OpCodes.VerifyStarkCode)
+      val segregated = the[ValidationException] thrownBy tree(version, proposition)
+      segregated.rule shouldBe CheckValidOpCode
+      segregated.args shouldBe Seq(OpCodes.VerifyStarkCode)
     }
   }
 
