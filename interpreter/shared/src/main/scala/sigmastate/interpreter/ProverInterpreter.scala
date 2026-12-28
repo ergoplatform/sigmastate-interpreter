@@ -110,6 +110,25 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
     convertToUnchecked(step9)
   }
 
+  private def requireProverReductionCapability(
+      capability: StarkVerificationCapability): Unit = {
+    require(capability != null, "starkVerificationCapability must not be null")
+    capability match {
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"Prover reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
+  }
+
+  override def fullReduction(ergoTree: ErgoTree,
+                             ctx: CTX,
+                             env: ScriptEnv): ReductionResult = {
+    requireProverReductionCapability(ctx.starkVerificationCapability)
+    super.fullReduction(ergoTree, ctx, env)
+  }
+
   def prove(ergoTree: ErgoTree,
             context: CTX,
             message: Array[Byte],
@@ -126,15 +145,7 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
             context: CTX,
             message: Array[Byte],
             hintsBag: HintsBag = HintsBag.empty): Try[CostedProverResult] = Try {
-    context.starkVerificationCapability match {
-      case null =>
-        throw new IllegalArgumentException("starkVerificationCapability must not be null")
-      case s: StarkVerificationCapability.Snapshot =>
-        require(
-          s.validationPurpose == StarkVerificationCapability.ProverReduction,
-          s"Prover reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
-      case _ => ()
-    }
+    requireProverReductionCapability(context.starkVerificationCapability)
 
     checkSoftForkCondition(ergoTree, context) match {
       case Some(_) =>

@@ -1176,12 +1176,13 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
     val reducer = new ReducingInterpreter(params, proverSnap)
     val appkitProver = new AppkitProvingInterpreter(
       IndexedSeq.empty, IndexedSeq(dlog), IndexedSeq.empty, params, proverSnap)
+    val sigmaProver = new org.ergoplatform.SigmaPropProver(Seq(dlog))
     val testProver = new ErgoLikeTestProvingInterpreter()
     val msg = unsignedTx.messageToSign
 
     // Even when configured with ProverReduction, caller-supplied non-ProverReduction snapshots
     // (especially HistoricalBlockValidation with G > Gmax, which would soft-fork to TrueProp on
-    // a historical node) must be rejected by reduce, fullReduction, and prove.
+    // a historical node) must be rejected by reduce, fullReduction, prove, and multisig helpers.
     Seq(HistoricalBlockValidation, AdmissionValidation, CandidateConstruction).foreach { badPurpose =>
       val badSnap = right(snapshot(
         ChainDomainId,
@@ -1205,10 +1206,16 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       an[IllegalArgumentException] should be thrownBy appkitProver.reduce(emptyEnv, tree, badCtx)
       an[IllegalArgumentException] should be thrownBy appkitProver.fullReduction(tree, badCtx, emptyEnv)
       an[IllegalArgumentException] should be thrownBy appkitProver.prove(emptyEnv, tree, badCtx, msg).get
+      an[IllegalArgumentException] should be thrownBy testProver.fullReduction(tree, badCtx, emptyEnv)
       an[IllegalArgumentException] should be thrownBy testProver.prove(emptyEnv, tree, badCtx, msg).get
+      an[IllegalArgumentException] should be thrownBy sigmaProver.fullReduction(tree, badCtx, emptyEnv)
+      an[IllegalArgumentException] should be thrownBy sigmaProver.prove(emptyEnv, tree, badCtx, msg).get
+      an[IllegalArgumentException] should be thrownBy sigmaProver.generateCommitments(tree, badCtx)
+      an[IllegalArgumentException] should be thrownBy sigmaProver.generateCommitmentsFor(tree, badCtx, Seq(dlog.publicImage))
+      an[IllegalArgumentException] should be thrownBy sigmaProver.bagForMultisig(badCtx, tree, Array.emptyByteArray, Seq(dlog.publicImage))
     }
 
-    // With ProverReduction at G=2 > Gmax=1, all three fail closed with StarkUnsupportedFutureGenerationException.
+    // With ProverReduction at G=2 > Gmax=1, all provers fail closed with StarkUnsupportedFutureGenerationException.
     val proverCtx = ErgoLikeContextTesting(
       currentHeight = 1,
       lastBlockUtxoRoot = AvlTreeData.dummy,
@@ -1219,7 +1226,10 @@ class VerifyStarkCapabilitySpec extends AnyFunSuite with Matchers {
       activatedVersion = 4).withStarkVerificationCapability(proverSnap)
     an[StarkUnsupportedFutureGenerationException] should be thrownBy reducer.reduce(emptyEnv, tree, proverCtx)
     an[StarkUnsupportedFutureGenerationException] should be thrownBy appkitProver.prove(emptyEnv, tree, proverCtx, msg).get
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy testProver.fullReduction(tree, proverCtx, emptyEnv)
     an[StarkUnsupportedFutureGenerationException] should be thrownBy testProver.prove(emptyEnv, tree, proverCtx, msg).get
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy sigmaProver.fullReduction(tree, proverCtx, emptyEnv)
+    an[StarkUnsupportedFutureGenerationException] should be thrownBy sigmaProver.prove(emptyEnv, tree, proverCtx, msg).get
   }
 
   test("v4 fullReduction and continueFullReduction enforce SigmaBoolean depth and size limits") {
