@@ -973,19 +973,6 @@ class Coll[A] {
     */
   def get(i: Int): Option[A]
 
-  /**
-    * @return true if first elements of this collection form given `ys` collection, false otherwise.
-    *         E.g. [1,2,3] starts with [1,2]
-    */
-  def startsWith(ys: Coll[A]): Boolean
-
-  /**
-    * @return true if last elements of this collection form given `ys` collection, false otherwise.
-    *         E.g. [1,2,3] ends with [2,3]
-    */
-  def endsWith(ys: Coll[A]): Boolean
-  
-  
 }
 ```
 

@@ -802,8 +802,21 @@ object SOptionMethods extends MethodsContainer {
   def apply[T <: SType](implicit elemType: T, @unused ov: Overloaded1): SOption[T] = SOption(elemType)
 }
 
+object SCollectionHelpers {
+
+  val StartsWithEndsWithDisableHeight: Int = 1951593
+
+  def checkPrefixOperationAllowed(methodName: String)(implicit E: ErgoTreeEvaluator): Unit = {
+    if (E.context.HEIGHT >= StartsWithEndsWithDisableHeight) {
+      throw new SigmaException(
+        s"$methodName is disabled since block height $StartsWithEndsWithDisableHeight")
+    }
+  }
+}
+
 object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
   import SType.{paramIV, paramIVSeq, paramOV}
+  import SCollectionHelpers.checkPrefixOperationAllowed
 
   /** Type for which this container defines methods. */
   override def ownerType: STypeCompanion = SCollection
@@ -1062,7 +1075,7 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
   def updateMany_eval[A](mc: MethodCall, coll: Coll[A], indexes: Coll[Int], values: Coll[A])
                         (implicit E: ErgoTreeEvaluator): Coll[A] = {
     val costKind = mc.method.costKind.asInstanceOf[PerItemCost]
-    E.addSeqCost(costKind, coll.length, mc.method.opDesc) { () =>
+    E.addSeqCost(costKind, coll.length + indexes.length, mc.method.opDesc) { () =>
       coll.updateMany(indexes, values)
     }
   }
@@ -1148,13 +1161,14 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
     .withInfo(MethodCall, "Returns true if this collection starts with given one, false otherwise.",
       ArgInfo("prefix", "Collection to be checked for being a prefix of this collection."))
 
-  /** Implements evaluation of Coll.zip method call ErgoTree node.
+  /** Implements evaluation of Coll.startsWith with v6.0.7 semantics during the migration window.
     * Called via reflection based on naming convention.
     * @see SMethod.evalMethod
     */
   def startsWith_eval[A](mc: MethodCall, xs: Coll[A], ys: Coll[A])
                     (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
+    checkPrefixOperationAllowed(m.name)
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
       xs.startsWith(ys)
     }
@@ -1168,13 +1182,14 @@ object SCollectionMethods extends MethodsContainer with MethodByNameUnapply {
     .withInfo(MethodCall, "Returns true if this collection ends with given one, false otherwise.",
       ArgInfo("suffix", "Collection to be checked for being a suffix of this collection."))
 
-  /** Implements evaluation of Coll.zip method call ErgoTree node.
+  /** Implements evaluation of Coll.endsWith with v6.0.7 semantics during the migration window.
     * Called via reflection based on naming convention.
     * @see SMethod.evalMethod
     */
   def endsWith_eval[A](mc: MethodCall, xs: Coll[A], ys: Coll[A])
                         (implicit E: ErgoTreeEvaluator): Boolean = {
     val m = mc.method
+    checkPrefixOperationAllowed(m.name)
     E.addSeqCost(m.costKind.asInstanceOf[PerItemCost], xs.length, m.opDesc) { () =>
       xs.endsWith(ys)
     }
@@ -1811,9 +1826,8 @@ case object SHeaderMethods extends MonoTypeMethods {
   lazy val votesMethod            = propertyCall("votes", SByteArray, 15, FixedCost(JitCost(10)))
 
   // methods added in 6.0 below
-  // cost of checkPoW is 700 as about 2*32 hashes required, and 1 hash (id) over short data costs 10
   lazy val checkPowMethod = SMethod(
-    this, "checkPow", SFunc(Array(SHeader), SBoolean), 16, FixedCost(JitCost(700)))
+    this, "checkPow", SFunc(Array(SHeader), SBoolean), 16, FixedCost(PowHitCostKind.Autolykos2CheckPowCost))
     .withIRInfo(MethodCallIrBuilder)
     .withInfo(MethodCall, "Validate header's proof-of-work")
 
@@ -1901,10 +1915,14 @@ case object SGlobalMethods extends MonoTypeMethods {
     CUnsignedBigInt(Autolykos2PowValidation.hitForVersion2ForMessageWithChecks(k, msg.toArray, nonce.toArray, h.toArray, N).bigInteger)
   }
 
-  private val deserializeCostKind = PerItemCost(baseCost = JitCost(100), perChunkCost = JitCost(32), chunkSize = 32)
+  /** Worst-case cost, including one GroupElement decode per 33 input bytes. */
+  val DeserializeCostKind = PerItemCost(
+    baseCost = JitCost(100),
+    perChunkCost = DecodePoint.costKind.cost,
+    chunkSize = 32)
 
   lazy val deserializeToMethod = SMethod(
-    this, "deserializeTo", SFunc(Array(SGlobal, SByteArray), tT, Array(paramT)), 4, deserializeCostKind, Seq(tT))
+    this, "deserializeTo", SFunc(Array(SGlobal, SByteArray), tT, Array(paramT)), 4, DeserializeCostKind, Seq(tT))
     .withIRInfo(MethodCallIrBuilder,
       javaMethodOf[SigmaDslBuilder, Coll[Byte], RType[_]]("deserializeTo"))
     .withInfo(MethodCall, "Deserialize provided bytes into an object of requested type",
@@ -1949,7 +1967,7 @@ case object SGlobalMethods extends MonoTypeMethods {
                         (implicit E: ErgoTreeEvaluator): Any = {
     val tpe = mc.tpe
     val cT = stypeToRType(tpe)
-    E.addSeqCost(deserializeCostKind, bytes.length, deserializeToMethod.opDesc) { () =>
+    E.addSeqCost(DeserializeCostKind, bytes.length, deserializeToMethod.opDesc) { () =>
       G.deserializeTo(bytes)(cT)
     }
   }
@@ -1976,7 +1994,7 @@ case object SGlobalMethods extends MonoTypeMethods {
     val addPerItemCostCallback = { (info: OperationCostInfo[PerItemCost], nItems: Int) =>
       E.addSeqCostNoOp(info.costKind, nItems, info.opDesc)
     }
-    val w = SigmaSerializer.startWriter(None,
+    val w = SigmaSerializer.startWriter(sigma.util.MaxArrayLength,
       Some(addFixedCostCallback), Some(addPerItemCostCallback))
 
     DataSerializer.serialize(value, mc.args(0).tpe, w)

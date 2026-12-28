@@ -189,53 +189,59 @@ object ErgoBoxCandidate {
       */
     def parseBodyWithIndexedDigests(digestsInTx: Array[TokenId], r: SigmaByteReader): ErgoBoxCandidate = {
       val previousPositionLimit = r.positionLimit
-      r.positionLimit = r.position + ErgoBox.MaxBoxSize
-      val value = r.getULong()                  // READ
-      val tree = DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize)  // READ
-      val creationHeight = r.getUIntExact       // READ
-      // NO-FORK: ^ in v5.x getUIntExact may throw Int overflow exception
-      // in v4.x r.getUInt().toInt is used and may return negative Int instead of the overflow
-      // and ErgoBoxCandidate with negative creation height is created, which is then invalidated
-      // during transaction validation. See validation rule # 122 in the Ergo node (ValidationRules.scala)
-      val nTokens = r.getUByte()                // READ
-      val tokenIds = safeNewArray[TokenId](nTokens)
-      val tokenAmounts = safeNewArray[Long](nTokens)
-      if (digestsInTx != null) {
-        val nDigests = digestsInTx.length
-        cfor(0)(_ < nTokens, _ + 1) { i =>
-          val digestIndex = r.getUIntExact    // READ
-          // NO-FORK: in v5.x getUIntExact throws Int overflow exception
-          // in v4.x r.getUInt().toInt is used and may return negative Int in which case
-          // the error below is thrown
-          if (digestIndex < 0 || digestIndex >= nDigests)
-            sys.error(s"failed to find token id with index $digestIndex")
-          val amount = r.getULong()           // READ
-          tokenIds(i) = digestsInTx(digestIndex)
-          tokenAmounts(i) = amount
+      try {
+        r.positionLimit = r.position + ErgoBox.MaxBoxSize
+        val value = r.getULong()                  // READ
+        val tree = DefaultSerializer.deserializeErgoTree(r, SigmaSerializer.MaxPropositionSize)  // READ
+        val creationHeight = r.getUIntExact       // READ
+        // NO-FORK: ^ in v5.x getUIntExact may throw Int overflow exception
+        // in v4.x r.getUInt().toInt is used and may return negative Int instead of the overflow
+        // and ErgoBoxCandidate with negative creation height is created, which is then invalidated
+        // during transaction validation. See validation rule # 122 in the Ergo node (ValidationRules.scala)
+        val nTokens = r.getUByte()                // READ
+        val tokenIds = safeNewArray[TokenId](nTokens)
+        val tokenAmounts = safeNewArray[Long](nTokens)
+        if (digestsInTx != null) {
+          val nDigests = digestsInTx.length
+          cfor(0)(_ < nTokens, _ + 1) { i =>
+            val digestIndex = r.getUIntExact    // READ
+            // NO-FORK: in v5.x getUIntExact throws Int overflow exception
+            // in v4.x r.getUInt().toInt is used and may return negative Int in which case
+            // the error below is thrown
+            if (digestIndex < 0 || digestIndex >= nDigests)
+              sys.error(s"failed to find token id with index $digestIndex")
+            val amount = r.getULong()           // READ
+            tokenIds(i) = digestsInTx(digestIndex)
+            tokenAmounts(i) = amount
+          }
+        } else {
+          val tokenIdSize = TokenId.size  // optimization: access the value once
+          cfor(0)(_ < nTokens, _ + 1) { i =>
+            tokenIds(i) = Digest32Coll @@ Colls.fromArray(r.getBytes(tokenIdSize)) // READ
+            tokenAmounts(i) = r.getULong()         // READ
+          }
         }
-      } else {
-        val tokenIdSize = TokenId.size  // optimization: access the value once
-        cfor(0)(_ < nTokens, _ + 1) { i =>
-          tokenIds(i) = Digest32Coll @@ Colls.fromArray(r.getBytes(tokenIdSize)) // READ
-          tokenAmounts(i) = r.getULong()         // READ
-        }
-      }
-      val tokens = Colls.pairCollFromArrays(tokenIds, tokenAmounts)
+        val tokens = Colls.pairCollFromArrays(tokenIds, tokenAmounts)
 
-      // TODO optimize: hotspot: replace Map with much faster Coll
-      val nRegs = r.getUByte()              // READ
-      val b = immutable.Map.newBuilder[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]]
-      b.sizeHint(nRegs)
-      cfor(0)(_ < nRegs, _ + 1) { iReg =>
-        val reg = ErgoBox.nonMandatoryRegisters(iReg)
-        val v = r.getValue().asInstanceOf[EvaluatedValue[SType]]  // READ
-        CheckV6Type(v)
-        b += ((reg, v))  // don't use `->` since it incur additional wrapper overhead
+        // TODO optimize: hotspot: replace Map with much faster Coll
+        val nRegs = r.getUByte()              // READ
+        val b = immutable.Map.newBuilder[NonMandatoryRegisterId, EvaluatedValue[_ <: SType]]
+        b.sizeHint(nRegs)
+        cfor(0)(_ < nRegs, _ + 1) { iReg =>
+          val reg = ErgoBox.nonMandatoryRegisters(iReg)
+          val v = r.getValue().asInstanceOf[EvaluatedValue[SType]]  // READ
+          CheckV6Type(v)
+          b += ((reg, v))  // don't use `->` since it incur additional wrapper overhead
+        }
+        r.positionLimit = previousPositionLimit
+        new ErgoBoxCandidate(
+          value, tree, creationHeight,
+          tokens, b.result())
+      } catch {
+        case t: Throwable => throw t
+      } finally {
+        r.positionLimit = previousPositionLimit
       }
-      r.positionLimit = previousPositionLimit
-      new ErgoBoxCandidate(
-        value, tree, creationHeight,
-        tokens, b.result())
     }
 
     override def parse(r: SigmaByteReader): ErgoBoxCandidate = {

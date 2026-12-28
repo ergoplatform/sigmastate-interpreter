@@ -21,6 +21,7 @@ import sigma.data.{CGroupElement, CUnsignedBigInt}
 import sigma.crypto.SecP256K1Group
 import sigma.eval.{CostDetails, SigmaDsl, TracedCost}
 import sigma.serialization.ValueCodes.OpCode
+import sigma.serialization.SigmaByteWriter
 import sigma.util.Extensions.{BooleanOps, IntOps}
 import sigmastate.eval.{CContext, CPreHeader}
 import sigma.pow.Autolykos2PowValidation
@@ -1451,7 +1452,10 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
       Vector(TrueSigmaProp),
       ConstantPlaceholder(0, SSigmaProp))
 
-    def costDetails(nItems: Int) = TracedCost(
+    // the cost covers serialization of the resulting tree bytes, reported via
+    // writer callbacks from ErgoTreeSerializer.substituteConstants. Input
+    // deserialization and writer startup are not charged.
+    def costDetailsV6(nItems: Int) = TracedCost(
       traceBase ++ Array(
         FixedCostItem(SelectField),
         FixedCostItem(ConcreteCollection),
@@ -1460,11 +1464,17 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
         FixedCostItem(ConcreteCollection),
         FixedCostItem(Constant),
         FixedCostItem(BoolToSigmaProp),
+        FixedCostItem(SigmaByteWriter.PutByteCost.opDesc, SigmaByteWriter.PutByteCost.costKind),
+        FixedCostItem(SigmaByteWriter.PutByteCost.opDesc, SigmaByteWriter.PutByteCost.costKind),
+        FixedCostItem(SigmaByteWriter.PutByteCost.opDesc, SigmaByteWriter.PutByteCost.costKind),
+        ast.SeqCostItem(SigmaByteWriter.PutChunkCost.opDesc, SigmaByteWriter.PutChunkCost.costKind, 3),
+        ast.SeqCostItem(SigmaByteWriter.PutChunkCost.opDesc, SigmaByteWriter.PutChunkCost.costKind, 2),
         ast.SeqCostItem(CompanionDesc(SubstConstants), PerItemCost(JitCost(100), JitCost(100), 1), nItems)
       )
     )
     val expectedTreeBytes_beforeV6 = Helpers.decodeBytes("1b0108d27300")
     val expectedTreeBytes_V6 = Helpers.decodeBytes("1b050108d27300")
+    val costsByVersion = Seq(1793, 1793, 1795, 2067)
 
     verifyCases(
       Seq(
@@ -1474,7 +1484,11 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
           costOpt = None,
           expectedDetails = CostDetails.ZeroCost,
           newCostOpt = None,
-          newVersionedResults = expectedSuccessForLegacyTreeVersions(Helpers.decodeBytes("100108d27300"), 2065, costDetails(1))
+          newVersionedResults = Seq(0, 1, 2, 3).map { version =>
+            version -> (ExpectedResult(
+              Success(Helpers.decodeBytes("100108d27300")), Some(costsByVersion(version))) ->
+              Some(costDetailsV6(1)))
+          }
         ),
         // for tree version > 0, the result depend on activated version
         (Coll(t2.bytes: _*), 0) -> Expected(
@@ -1483,10 +1497,10 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
           expectedDetails = CostDetails.ZeroCost,
           newCostOpt = None,
           newVersionedResults = Seq(
-            0 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(2015)) -> Some(costDetails(1))),
-            1 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(2015)) -> Some(costDetails(1))),
-            2 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(2015)) -> Some(costDetails(1))),
-            3 -> (ExpectedResult(Success(expectedTreeBytes_V6), Some(2065)) -> Some(costDetails(1)))
+            0 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(costsByVersion(0))) -> Some(costDetailsV6(1))),
+            1 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(costsByVersion(1))) -> Some(costDetailsV6(1))),
+            2 -> (ExpectedResult(Success(expectedTreeBytes_beforeV6), Some(costsByVersion(2))) -> Some(costDetailsV6(1))),
+            3 -> (ExpectedResult(Success(expectedTreeBytes_V6), Some(costsByVersion(3))) -> Some(costDetailsV6(1)))
           )
         )
       ),
@@ -2261,79 +2275,6 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
       Seq(
         Coll(1, 2) -> Expected(ExpectedResult(Success(Coll(2, 1)), None)),
         Coll[Int]() -> Expected(ExpectedResult(Success(Coll[Int]()), None))
-      ),
-      f
-    )
-  }
-
-  property("Coll.startsWith") {
-    val f = newFeature[(Coll[Int], Coll[Int]), Boolean](
-      { (xs: (Coll[Int], Coll[Int])) => xs._1.startsWith(xs._2) },
-      """{(xs: (Coll[Int], Coll[Int])) => xs._1.startsWith(xs._2) }""".stripMargin,
-      FuncValue(
-        Array((1, SPair(SCollectionType(SInt), SCollectionType(SInt)))),
-        MethodCall.typed[Value[SBoolean.type]](
-          SelectField.typed[Value[SCollection[SInt.type]]](
-            ValUse(1, SPair(SCollectionType(SInt), SCollectionType(SInt))),
-            1.toByte
-          ),
-          SCollectionMethods.StartsWithMethod.withConcreteTypes(Map(STypeVar("IV") -> SInt)),
-          Array(
-            SelectField.typed[Value[SCollection[SInt.type]]](
-              ValUse(1, SPair(SCollectionType(SInt), SCollectionType(SInt))),
-              2.toByte
-            )
-          ),
-          Map()
-        )
-      ),
-      sinceVersion = VersionContext.V6SoftForkVersion
-    )
-
-    verifyCases(
-      Seq(
-        (Coll(1, 2, 3), Coll(1, 2)) -> Expected(ExpectedResult(Success(true), None)),
-        (Coll(1, 2, 3), Coll(1, 2, 3)) -> Expected(ExpectedResult(Success(true), None)),
-        (Coll(1, 2, 3), Coll(1, 2, 4)) -> Expected(ExpectedResult(Success(false), None)),
-        (Coll(1, 2, 3), Coll(1, 2, 3, 4)) -> Expected(ExpectedResult(Success(false), None)),
-        (Coll[Int](), Coll[Int]()) -> Expected(ExpectedResult(Success(true), None)),
-        (Coll[Int](1, 2), Coll[Int]()) -> Expected(ExpectedResult(Success(true), None))
-      ),
-      f
-    )
-  }
-
-  property("Coll.endsWith") {
-    val f = newFeature[(Coll[Int], Coll[Int]), Boolean](
-      { (xs: (Coll[Int], Coll[Int])) => xs._1.endsWith(xs._2) },
-      """{(xs: (Coll[Int], Coll[Int])) => xs._1.endsWith(xs._2) }""".stripMargin,
-      FuncValue(
-        Array((1, SPair(SCollectionType(SInt), SCollectionType(SInt)))),
-        MethodCall.typed[Value[SBoolean.type]](
-          SelectField.typed[Value[SCollection[SInt.type]]](
-            ValUse(1, SPair(SCollectionType(SInt), SCollectionType(SInt))),
-            1.toByte
-          ),
-          SCollectionMethods.EndsWithMethod.withConcreteTypes(Map(STypeVar("IV") -> SInt)),
-          Array(
-            SelectField.typed[Value[SCollection[SInt.type]]](
-              ValUse(1, SPair(SCollectionType(SInt), SCollectionType(SInt))),
-              2.toByte
-            )
-          ),
-          Map()
-        )
-      ),
-        sinceVersion = VersionContext.V6SoftForkVersion
-    )
-
-    verifyCases(
-      Seq(
-        (Coll(1, 2, 3), Coll(1, 2)) -> Expected(ExpectedResult(Success(false), None)),
-        (Coll(1, 2, 3), Coll(2, 3)) -> Expected(ExpectedResult(Success(true), None)),
-        (Coll(1, 2, 3), Coll(2, 3, 4)) -> Expected(ExpectedResult(Success(false), None)),
-        (Coll(1, 2, 3), Coll(1, 2, 3)) -> Expected(ExpectedResult(Success(true), None)),
-        (Coll[Int](), Coll[Int]()) -> Expected(ExpectedResult(Success(true), None))
       ),
       f
     )

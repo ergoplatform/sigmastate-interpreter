@@ -170,9 +170,8 @@ class DataSerializerSpecification extends SerializationSpecification {
         val w = SigmaSerializer.startWriter()
         DataSerializer.serialize(tup.asWrappedType, STuple(Array.fill(len)(SInt)), w)
       },
-      { t =>
-        t.isInstanceOf[RuntimeException] &&
-        t.getMessage.contains(s"Length of tuple $len exceeds ${0xFFFF} limit.")
+      { case se: SerializerException => se.message.contains("expanded size")
+        case _ => false
       })
 
     val tooBigBytes  = Helpers.decodeBytes(

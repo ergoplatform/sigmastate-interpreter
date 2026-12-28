@@ -376,7 +376,7 @@ trait Interpreter {
     VersionContext.withVersions(context.activatedScriptVersion, ergoTree.version) {
       val topLevelSoftFork = isTopLevelSoftFork(ergoTree, context)
       val prop = propositionFromErgoTree(ergoTree, context)
-      if (ergoTree.version < VerifyStarkMinErgoTreeVersion) {
+      val res = if (ergoTree.version < VerifyStarkMinErgoTreeVersion) {
         val seenVerifyStark = containsVerifyStark(prop)
         if (seenVerifyStark) rejectLegacyVerifyStark(ergoTree.version)
         prop match {
@@ -398,7 +398,14 @@ trait Interpreter {
           case Right(preflight) => continueClaimedV4(preflight.takeContinuation(), preflight.plan)
         }
       }
+      checkedReductionResult(res)
     }
+  }
+
+  private def checkedReductionResult(res: ReductionResult): ReductionResult = {
+    SigmaBoolean.checkDepth(res.value)
+    SigmaBoolean.checkSize(res.value)
+    res
   }
 
   private def reduceSigmaPropConstant(context: CTX, proposition: sigma.SigmaProp): ReductionResult = {
@@ -446,7 +453,7 @@ trait Interpreter {
     VersionContext.withVersions(
       continuation.context.activatedScriptVersion,
       continuation.ergoTree.version) {
-      continueClaimedV4(continuation, preflight.plan)
+      checkedReductionResult(continueClaimedV4(continuation, preflight.plan))
     }
   }
 

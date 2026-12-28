@@ -301,11 +301,8 @@ object DataValueComparer {
 
   /** Generic comparison of any two data values. The method dispatches on a type of the
     * left value and then performs the specific comparison.
-    * The comparison recursively descends on the value structure regardless of the depth.
-    * However, every step costs are accrued to `E.coster` and the defined limit
-    * `E.coster.costLimit` is checked. Thus, the execution of this method is limited and
-    * always finishes at least as fast as the costLimit prescribes.
-    * No limit is structural depth is necessary.
+    * Composite types and pair collections have structural depth limits, and every
+    * comparison step is charged to `E.coster`, whose limit is checked during traversal.
     */
   def equalDataValues(l: Any, r: Any)(implicit E: ErgoTreeEvaluator): Boolean = {
     var okEqual: Boolean = false
