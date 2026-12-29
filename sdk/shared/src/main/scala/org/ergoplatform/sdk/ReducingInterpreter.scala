@@ -28,7 +28,8 @@ class ReducingInterpreter(
   def this(params: BlockchainParameters) =
     this(params, StarkVerificationCapability.Unavailable)
 
-  private def requireProverReductionCapability(capability: StarkVerificationCapability): Unit = {
+  override protected def requireProverReductionCapability(
+      capability: StarkVerificationCapability): Unit = {
     require(capability != null, "starkVerificationCapability must not be null")
     capability match {
       case s: StarkVerificationCapability.Snapshot =>

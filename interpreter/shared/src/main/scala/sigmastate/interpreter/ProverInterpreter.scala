@@ -110,7 +110,7 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
     convertToUnchecked(step9)
   }
 
-  private def requireProverReductionCapability(
+  override protected def requireProverReductionCapability(
       capability: StarkVerificationCapability): Unit = {
     require(capability != null, "starkVerificationCapability must not be null")
     capability match {

@@ -26,6 +26,17 @@ class ErgoLikeTestInterpreter extends ErgoLikeInterpreter {
     continueFullReduction(preflight)
 }
 
+object ErgoLikeTestInterpreter {
+  def preflight(interp: sigmastate.interpreter.Interpreter)(
+      ergoTree: sigma.ast.ErgoTree,
+      ctx: interp.CTX): Either[sigmastate.interpreter.Interpreter.ReductionResult, interp.StarkPreflightResult] =
+    interp.preflightFullReduction(ergoTree, ctx)
+
+  def continuePreflight(interp: sigmastate.interpreter.Interpreter)(
+      preflight: interp.StarkPreflightResult): sigmastate.interpreter.Interpreter.ReductionResult =
+    interp.continueFullReduction(preflight)
+}
+
 class ErgoTransactionValidator(activatedVersion: Byte) {
   val verifier = new ErgoLikeTestInterpreter()
 

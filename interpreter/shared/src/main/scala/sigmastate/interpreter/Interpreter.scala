@@ -66,6 +66,9 @@ trait Interpreter {
   /** Type of context data used by this interpreter to access blockchain and transaction data. */
   type CTX <: InterpreterContext
 
+  protected def requireProverReductionCapability(
+      capability: sigma.eval.StarkVerificationCapability): Unit = ()
+
   type ProofT = UncheckedTree
 
   /** Force initialization of reflection. */
@@ -423,6 +426,7 @@ trait Interpreter {
   private[sigmastate] def preflightFullReduction(
       ergoTree: ErgoTree,
       ctx: CTX): Either[ReductionResult, StarkPreflightResult] = {
+    requireProverReductionCapability(ctx.starkVerificationCapability)
     val treeVersion = effectiveTreeVersion(ergoTree)
     if (treeVersion < VerifyStarkMinErgoTreeVersion)
       throw new IllegalArgumentException(
@@ -450,6 +454,7 @@ trait Interpreter {
     */
   private[sigmastate] def continueFullReduction(preflight: StarkPreflightResult): ReductionResult = {
     val continuation = preflight.takeContinuation()
+    requireProverReductionCapability(continuation.context.starkVerificationCapability)
     VersionContext.withVersions(
       continuation.context.activatedScriptVersion,
       continuation.ergoTree.version) {
