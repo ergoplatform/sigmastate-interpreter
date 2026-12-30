@@ -35,41 +35,41 @@ class SigmaBinder(env: ScriptEnv, builder: SigmaBuilder,
 
   /** Rewriting of AST with respect to environment to resolve all references to global names
     * and infer their types. */
-  private def eval(e: SValue, env: ScriptEnv, boundNames: Set[String] = Set.empty): SValue = {
+  private def eval(e: SValue, currentEnv: ScriptEnv, boundNames: Set[String] = Set.empty): SValue = {
     val scopeRule: Strategy = strategy[Any] {
       // Rule: lambda (...) = ... --> lambda (...): T = ...
       case lam @ Lambda(params, args, t, Some(body)) =>
         require(params.isEmpty)
         val argNames = args.map(_._1).toSet
-        val b1 = eval(body, env -- argNames, boundNames ++ argNames)
+        val b1 = eval(body, currentEnv -- argNames, boundNames ++ argNames)
         val newLam = mkLambda(args, t, Some(b1))
         Some(if (newLam != lam) newLam else lam)
 
       // Rule: { e } --> e
       case Block(Seq(), body) =>
-        Some(eval(body, env, boundNames))
+        Some(eval(body, currentEnv, boundNames))
 
       case block @ Block(binds, t) =>
         val newBinds = for (v @ Val(n, vt, b) <- binds) yield {
-          if (env.contains(n)) error(s"Variable $n already defined ($n = ${env(n)}", v.sourceContext)
-          val b1 = eval(b, env, boundNames)
+          if (currentEnv.contains(n)) error(s"Variable $n already defined ($n = ${currentEnv(n)}", v.sourceContext)
+          val b1 = eval(b, currentEnv, boundNames)
           builder.currentSrcCtx.withValue(v.sourceContext) {
             mkVal(n, vt, b1)
           }
         }
-        val t1 = eval(t, env, boundNames)
+        val t1 = eval(t, currentEnv, boundNames)
         val newBlock = mkBlock(newBinds, t1)
         Some(if (newBlock != block) newBlock else block)
     }
 
     val exprRule: Strategy = strategy[Any] {
-      case i @ Ident(n, NoType) if !boundNames.contains(n) => env.get(n) match {
+      case i @ Ident(n, NoType) if !boundNames.contains(n) => currentEnv.get(n) match {
         case Some(v) =>
-          liftAny(v).toOption.map { lifted =>
-            val withCtx = lifted.withPropagatedSrcCtx(i.sourceContext)
+          liftAny(v).toOption.map { value =>
+            val lifted = value.withPropagatedSrcCtx(i.sourceContext)
             v match {
-              case _: SValue => eval(withCtx, env, boundNames)
-              case _ => withCtx
+              case _: SValue => eval(lifted, env, Set.empty)
+              case _ => lifted
             }
           }
         case None => n match {
