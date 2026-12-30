@@ -159,6 +159,40 @@ class ErgoAddressSpecification extends SigmaDslTesting
       expectedP2PK = "3WwXpssaZwcNzaGMv3AgxBdTPJQBt5gCmqBsg3DykQ39bYdhJBsN")
   }
 
+  property("fromProposition() should create P2SH address only for the P2SH script") {
+    import sigma.ast.SCollection.SByteArray
+    import sigma.ast.{BoolToSigmaProp, CalcBlake2b256, CalcSha256, DeserializeContext, EQ, SSigmaProp, Slice, Value}
+    import sigma.ast.syntax.{GetVarByteArray, OptionValueOps}
+
+    def tree(hash: Value[SByteArray], expectedHash: Array[Byte]): ErgoTree =
+      ErgoTree.withoutSegregation(ZeroHeader, SigmaAnd(
+        BoolToSigmaProp(EQ(Slice(hash, IntConstant(0), IntConstant(24)), ByteArrayConstant(expectedHash))),
+        DeserializeContext(Pay2SHAddress.scriptId, SSigmaProp)))
+
+    val scriptHash = Array.fill[Byte](24)(1.toByte)
+    val scriptBytes = GetVarByteArray(Pay2SHAddress.scriptId).get
+    val p2sh = new Pay2SHAddress(scriptHash)
+
+    // the script of the address, built here and parsed from its bytes
+    val p2shTree = tree(CalcBlake2b256(scriptBytes), scriptHash)
+    p2shTree.bytes shouldBe p2sh.script.bytes
+    ergoAddressEncoder.fromProposition(p2shTree).success.value shouldBe p2sh
+    ergoAddressEncoder.fromProposition(
+      DefaultSerializer.deserializeErgoTree(p2shTree.bytes)).success.value shouldBe p2sh
+
+    // scripts with another hash function, another context variable or another hash length
+    val otherTrees = Seq(
+      tree(CalcSha256(scriptBytes), scriptHash),
+      tree(CalcBlake2b256(GetVarByteArray(1.toByte).get), scriptHash),
+      tree(CalcBlake2b256(scriptBytes), scriptHash.take(23)))
+    otherTrees.foreach { t =>
+      val addr = ergoAddressEncoder.fromProposition(t).success.value
+      addr shouldBe Pay2SAddress(t)
+      addr.script.bytes shouldBe t.bytes
+      ergoAddressEncoder.fromString(addr.toString).success.value shouldBe addr
+    }
+  }
+
   property("decode with wrong address") {
     assertExceptionThrown(
       ergoAddressEncoder.fromString(

@@ -331,13 +331,17 @@ case class ErgoAddressEncoder(networkPrefix: NetworkPrefix) {
     * If matched extracts the corresponding hash bytes as `Coll[Byte]` value.
     */
   object IsPay2SHAddress {
+    /** The hash which [[Pay2SHAddress.script]] compares with the bytes of the address. */
+    private val scriptHashExpr = CalcBlake2b256(GetVarByteArray(Pay2SHAddress.scriptId).get)
+
     def unapply(exp: SigmaPropValue): Option[Coll[Byte]] = exp match {
       case SigmaAnd(Seq(
             BoolToSigmaProp(
               EQ(
-                Slice(_: CalcHash, ConstantNode(0, SInt), ConstantNode(24, SInt)),
+                Slice(hash, ConstantNode(0, SInt), ConstantNode(24, SInt)),
                 ByteArrayConstant(scriptHash))),
-            DeserializeContext(Pay2SHAddress.scriptId, SSigmaProp))) => Some(scriptHash)
+            DeserializeContext(Pay2SHAddress.scriptId, SSigmaProp)))
+        if hash == scriptHashExpr && scriptHash.length == 24 => Some(scriptHash)
       case _ => None
     }
   }
