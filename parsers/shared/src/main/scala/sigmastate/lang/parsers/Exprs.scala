@@ -75,7 +75,8 @@ trait Exprs extends Core with Types {
     }
 
     private def SuperPostfixSuffix[_:P] = P( (`=` ~/ Expr).? )
-    private def ExprPrefix[_:P] = P( WL ~ CharPred("-+!~".contains(_)).! ~~ !parsers.Basic.OpChar ~ WS)
+    // `-` before a digit belongs to the literal, so that the smallest Int and Long values can be parsed
+    private def ExprPrefix[_:P] = P( WL ~ !("-" ~~ parsers.Basic.Digit) ~ CharPred("-+!~".contains(_)).! ~~ !parsers.Basic.OpChar ~ WS)
     private def ExprSuffix[_:P] = P(
       (WL ~ "." ~/ (Index ~ Id.!).map{ case (i, s) => atSrcPos(i) { mkIdent(s, NoType)} }
       | WL ~ TypeArgs.map(items => STypeApply("", items.toIndexedSeq))
