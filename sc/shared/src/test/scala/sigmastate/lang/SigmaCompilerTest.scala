@@ -3,6 +3,7 @@ package sigmastate.lang
 import org.ergoplatform.ErgoAddressEncoder.TestnetNetworkPrefix
 import org.ergoplatform._
 import scorex.util.encode.Base58
+import sigma.VersionContext
 import sigma.ast.{ByIndex, ExtractAmount, GetVar, _}
 import sigma.ast.syntax._
 import sigmastate._
@@ -94,6 +95,15 @@ class SigmaCompilerTest extends CompilerTestingCommons with LangTests with Objec
     comp(env, "{ Global.groupGenerator }") shouldBe MethodCall(Global, SGlobalMethods.groupGeneratorMethod, IndexedSeq(), EmptySubst)
     comp(env, "{ Global.xor(arr1, arr2) }") shouldBe Xor(ByteArrayConstant(arr1), ByteArrayConstant(arr2))
     comp(env, "{ xor(arr1, arr2) }") shouldBe Xor(ByteArrayConstant(arr1), ByteArrayConstant(arr2))
+  }
+
+  property("Global.some with and without type parameter") {
+    runWithVersion(VersionContext.V6SoftForkVersion) {
+      val noEnv: ScriptEnv = Map.empty
+      comp(noEnv, "Global.some(1).get == 1") shouldBe comp(noEnv, "Global.some[Int](1).get == 1")
+      comp(noEnv, "Global.some(SELF.id).get == SELF.id") shouldBe
+        comp(noEnv, "Global.some[Coll[Byte]](SELF.id).get == SELF.id")
+    }
   }
 
   property("user-defined functions") {
