@@ -146,8 +146,11 @@ object UnsignedTransactionBuilder {
       maps = outputCandidates.map(b => collTokensToMap(b.additionalTokens)): _*)
   }
 
+  /** Converts tokens to a map. Amounts of the same token are added up. */
   def collTokensToMap(tokens: Coll[(TokenId, Long)]): TokensMap =
-    tokens.toArray.map(t => t._1.toModifierId -> t._2).toMap
+    AssetUtils.mergeAssets(
+      initialMap = Map.empty[ModifierId, Long],
+      maps = tokens.toArray.toSeq.map(t => Map(t._1.toModifierId -> t._2)): _*)
 
   def tokensMapToColl(tokens: TokensMap): Coll[(TokenId, Long)] =
     tokens.toArray.map { t => t._1.toTokenId -> t._2 }.toColl
