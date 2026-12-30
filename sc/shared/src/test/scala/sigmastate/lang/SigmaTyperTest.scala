@@ -257,6 +257,28 @@ class SigmaTyperTest extends AnyPropSpec
     typecheck(env, "OUTPUTS.filter({ (out: Box) => out.value >= minToRaise })") shouldBe ty("Coll[Box]")
   }
 
+  property("each call in a chain of method calls is typed once") {
+    // number of `assignType` calls necessary to type a chain of n method calls
+    def workFor(n: Int): Int = {
+      var count = 0
+      val builder = TransformingSigmaBuilder
+      val registry = new PredefinedFuncRegistry(builder)
+      val typer = new SigmaTyper(builder, registry, Map.empty, lowerMethodCalls = true) {
+        override def assignType(env: Map[String, SType], bound: SValue, expected: Option[SType]): SValue = {
+          count += 1
+          super.assignType(env, bound, expected)
+        }
+      }
+      val chain = SigmaParser("INPUTS" + ".slice(0, 1)" * n).get.value
+      val bound = new SigmaBinder(Map.empty, builder, TestnetNetworkPrefix, registry).bind(chain)
+      typer.typecheck(bound).tpe shouldBe SCollection(SBox)
+      count
+    }
+
+    val workForOneCall = workFor(2) - workFor(1)
+    workFor(10) shouldBe workFor(1) + 9 * workForOneCall
+  }
+
   property("tuple constructor") {
     typecheck(env, "()") shouldBe SUnit
     typecheck(env, "(1)") shouldBe SInt
