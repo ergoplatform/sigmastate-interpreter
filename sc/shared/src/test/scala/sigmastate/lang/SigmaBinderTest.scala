@@ -173,6 +173,69 @@ class SigmaBinderTest extends AnyPropSpec with ScalaCheckPropertyChecks with Mat
     bind(env, "{ (a: Int) => { val Y = a - 1; Y - x } }") shouldBe
       Lambda(IndexedSeq("a" -> SInt), NoType,
         Block(Val("Y", NoType, mkMinus(IntIdent("a"), 1)), mkMinus(IntIdent("Y"), 10)))
+    // Lambda parameters must shadow outer ScriptEnv bindings and builtins
+    bind(env, "{ (x: Int) => x + 1 }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType, plus(IntIdent("x"), 1))
+    bind(env, "{ (x: Int) => x + y }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType, plus(IntIdent("x"), 11))
+    bind(env, "{ (x: Int) => { val Y = x - 1; Y + x } }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType,
+        Block(Val("Y", NoType, mkMinus(IntIdent("x"), 1)), plus(IntIdent("Y"), IntIdent("x"))))
+    bind(env, "{ (x: Int) => { (y: Int) => x + y } }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType,
+        Lambda(IndexedSeq("y" -> SInt), NoType, plus(IntIdent("x"), IntIdent("y"))))
+    bind(env, "{ (HEIGHT: Int) => HEIGHT + 1 }") shouldBe
+      Lambda(IndexedSeq("HEIGHT" -> SInt), NoType, plus(IntIdent("HEIGHT"), 1))
+    bind(env, "{ (SELF: Box) => SELF.value }") shouldBe
+      Lambda(IndexedSeq("SELF" -> SBox), NoType, Select(Ident("SELF"), "value"))
+    bind(env, "{ (SELF: Option[Int]) => SELF.isEmpty }") shouldBe
+      Lambda(IndexedSeq("SELF" -> SOption(SInt)), NoType,
+        LogicalNot(Select(Ident("SELF"), "isDefined").asBoolValue))
+    bind(env, "{ { x } }") shouldBe IntConstant(10)
+    bind(env, "{ (x: Int) => { { x } } }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType, IntIdent("x"))
+    bind(env, "{ (x: Int) => min(x, 1) }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType, mkMin(IntIdent("x"), IntConstant(1)))
+    bind(env, "{ (min: Int) => min + 1 }") shouldBe
+      Lambda(IndexedSeq("min" -> SInt), NoType, plus(IntIdent("min"), 1))
+    // Predefined binder call forms and nested lambda accumulation respect boundNames
+    bind(env, "{ (min: Coll[Int]) => min(0, 1) }") shouldBe
+      Lambda(IndexedSeq("min" -> SCollection(SInt)), NoType,
+        Apply(Ident("min"), IndexedSeq(IntConstant(0), IntConstant(1))))
+    bind(env, "{ (max: Long, v: Long) => max(max, v) }") shouldBe
+      Lambda(IndexedSeq("max" -> SLong, "v" -> SLong), NoType,
+        Apply(Ident("max"), IndexedSeq(Ident("max"), Ident("v"))))
+    bind(env, "{ (Coll: Coll[Int]) => Coll(0) }") shouldBe
+      Lambda(IndexedSeq("Coll" -> SCollection(SInt)), NoType,
+        Apply(Ident("Coll"), IndexedSeq(IntConstant(0))))
+    bind(env, "{ (Coll: Int) => Coll[Int](1) }") shouldBe
+      Lambda(IndexedSeq("Coll" -> SInt), NoType,
+        Apply(ApplyTypes(Ident("Coll"), Seq(SInt)), IndexedSeq(IntConstant(1))))
+    val p2pkAddr = "tJPvNjccEZZF2Cwb6WNsRFmUa79Dy3npbmnfUKnBRREq2cuaULCo2R"
+    bind(env, s"""{ (PK: Int) => PK("$p2pkAddr") }""") shouldBe
+      Lambda(IndexedSeq("PK" -> SInt), NoType,
+        Apply(Ident("PK"), IndexedSeq(StringConstant(p2pkAddr))))
+    bind(env, "{ (serialize: Int) => serialize(1) }") shouldBe
+      Lambda(IndexedSeq("serialize" -> SInt), NoType,
+        Apply(Ident("serialize"), IndexedSeq(IntConstant(1))))
+    bind(env, "{ (HEIGHT: Int) => { (z: Int) => HEIGHT + z } }") shouldBe
+      Lambda(IndexedSeq("HEIGHT" -> SInt), NoType,
+        Lambda(IndexedSeq("z" -> SInt), NoType, plus(Ident("HEIGHT"), Ident("z"))))
+    // Chained SValue entries in ScriptEnv continue to bind recursively in outer lexical scope
+    val aliasEnv = env ++ Map("aliasX" -> Ident("x", NoType))
+    bind(aliasEnv, "aliasX + 1") shouldBe plus(IntConstant(10), 1)
+    bind(aliasEnv, "{ (x: Int) => x + aliasX }") shouldBe
+      Lambda(IndexedSeq("x" -> SInt), NoType, plus(IntIdent("x"), 10))
+    // Function definition parameters also shadow ScriptEnv while preserving explicit return type
+    bind(env, "{def f(x: Int): Int = x + y; f(1)}") shouldBe
+      Block(
+        Val("f", SInt, Lambda(IndexedSeq("x" -> SInt), SInt, plus(IntIdent("x"), 11))),
+        Apply(Ident("f"), IndexedSeq(IntConstant(1))))
+    // Non-liftable ScriptEnv entries (such as SType template parameters) stay as Ident for the typer
+    bind(Map("bad" -> new Object), "bad") shouldBe Ident("bad", NoType)
+    bind(Map("p" -> SInt), "p + 1") shouldBe plus(Ident("p"), 1)
+    bind(Map("bad" -> new Object), "{ (bad: Int) => bad + 1 }") shouldBe
+      Lambda(IndexedSeq("bad" -> SInt), NoType, plus(IntIdent("bad"), 1))
   }
 
   property("function definitions") {
