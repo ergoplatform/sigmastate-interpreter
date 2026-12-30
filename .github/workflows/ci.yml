@@ -22,7 +22,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         scala: [2.13.18, 2.12.21]
-        java: [adopt@1.8]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout current branch (full)
@@ -30,10 +29,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Java and Scala
-        uses: olafurpg/setup-scala@v10
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          java-version: ${{ matrix.java }}
+          distribution: adopt
+          java-version: '8'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 1.12.11
 
       - name: Cache sbt
         uses: actions/cache@v4
@@ -48,7 +53,7 @@ jobs:
           key: ${{ runner.os }}-sbt-cache-v4-${{ hashFiles('**/*.sbt') }}-${{ hashFiles('project/build.properties') }}
 
       - name: Runs tests
-        run: sbt -jvm-opts ci/ci.jvmopts ++${{ matrix.scala }} test
+        run: JAVA_OPTS="-Dfile.encoding=UTF-8 $(cat ci/ci.jvmopts)" sbt ++${{ matrix.scala }} test
 
       - name: Publish a snapshot ${{ github.ref }}
         if: env.HAS_SECRETS == 'true'
@@ -66,7 +71,6 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         scala: [2.13.18]
-        java: [adopt@1.8]
         node-version: [20]
     runs-on: ${{ matrix.os }}
     steps:
@@ -86,10 +90,16 @@ jobs:
       - name: Install NPM dependencies
         run: npm ci --prefix sigma-js
 
-      - name: Setup Java and Scala
-        uses: olafurpg/setup-scala@v10
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          java-version: ${{ matrix.java }}
+          distribution: adopt
+          java-version: '8'
+
+      - name: Setup sbt
+        uses: sbt/setup-sbt@v1
+        with:
+          sbt-runner-version: 1.12.11
 
       - name: Cache sbt
         uses: actions/cache@v4
@@ -104,7 +114,7 @@ jobs:
           key: ${{ runner.os }}-sbt-cache-v4-${{ hashFiles('**/*.sbt') }}-${{ hashFiles('project/build.properties') }}
 
       - name: Runs tests and collect coverage
-        run: sbt -jvm-opts ci/ci.jvmopts ++${{ matrix.scala }} coreJS/test interpreterJS/test parsersJS/test sdkJS/test scJS/test
+        run: JAVA_OPTS="-Dfile.encoding=UTF-8 $(cat ci/ci.jvmopts)" sbt ++${{ matrix.scala }} coreJS/test interpreterJS/test parsersJS/test sdkJS/test scJS/test
 
       - name: Publish a JVM snapshot ${{ github.ref }}
         if: env.HAS_SECRETS == 'true'
@@ -114,7 +124,7 @@ jobs:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
 
       - name: JS Build
-        run: sbt -jvm-opts ci/ci.jvmopts ++${{ matrix.scala }} scJS/fastOptJS
+        run: JAVA_OPTS="-Dfile.encoding=UTF-8 $(cat ci/ci.jvmopts)" sbt ++${{ matrix.scala }} scJS/fastOptJS
 
       - name: Runs JS tests
         run: npm run test

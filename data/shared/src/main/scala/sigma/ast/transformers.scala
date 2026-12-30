@@ -95,7 +95,9 @@ case class Slice[IV <: SType](input: Value[SCollection[IV]], from: Value[SInt.ty
     val inputV = input.evalTo[Coll[Any]](env)
     val fromV = from.evalTo[Int](env)
     val untilV = until.evalTo[Int](env)
-    val len = Math.max(0, untilV - fromV)
+    val requested = untilV.toLong - fromV.toLong
+    require(requested.isValidInt, s"Slice length does not fit into Int: from=$fromV, until=$untilV")
+    val len = Math.max(0, requested.toInt)
     addSeqCost(Slice.costKind, len) { () =>
       inputV.slice(fromV, untilV)
     }

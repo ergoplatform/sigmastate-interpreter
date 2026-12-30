@@ -54,7 +54,7 @@ class SigmaBinder(env: ScriptEnv, builder: SigmaBuilder,
           if (env.contains(n)) error(s"Variable $n already defined ($n = ${env(n)}", v.sourceContext)
           val b1 = eval(b, env, boundNames)
           builder.currentSrcCtx.withValue(v.sourceContext) {
-            mkVal(n, if (vt != NoType) vt else b1.tpe, b1)
+            mkVal(n, vt, b1)
           }
         }
         val t1 = eval(t, env, boundNames)

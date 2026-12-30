@@ -36,6 +36,9 @@ class SigmaTyper(val builder: SigmaBuilder,
       predefFuncs ++ typeEnv
   }
 
+  private def isDisabledCollectionMethod(name: String): Boolean =
+    name == SCollectionMethods.StartsWithMethod.name || name == SCollectionMethods.EndsWithMethod.name
+
   /** Extractor for a bare `None` literal whose element type the typer cannot
     * resolve on its own. Active only on ErgoTree v6+; pre-V6 the extractor
     * never matches, so callers fall through to the standard identifier path.
@@ -87,10 +90,23 @@ class SigmaTyper(val builder: SigmaBuilder,
         if (curEnv.contains(n))
           error(s"Variable $n already defined ($n = ${curEnv(n)}", v.sourceContext)
         val expectedForB = if (explicitType != NoType) Some(explicitType) else None
+        // `def f(args): R = body` is parsed as `Val(f, R, Lambda(.., givenResType = R, ..))`
+        // — the user's ascription is the *return type*, not the full function type.
+        // Detect this on the *pre-typing* body (the typer fills `givenResType` unconditionally)
+        // and compare against the lambda's range.
+        val isFunDef = b match {
+          case lam: Lambda => lam.givenResType != NoType
+          case _ => false
+        }
         val b1 = assignType(curEnv, b, expectedForB)
-        val resultType = SType.getResultType(b1.tpe)
-        if (SType.isAssignableTo(explicitType) && explicitType != resultType)
-          error(s"Expected type ${explicitType}, but got ${b1.tpe}", v.sourceContext)
+        val actualType = if (isFunDef) b1.tpe.asInstanceOf[SFunc].tRange else b1.tpe
+        explicitType match {
+          case NoType => ()
+          case tv: STypeVar => error(s"Unknown type ${tv.name}", v.sourceContext)
+          case t if t != actualType =>
+            error(s"Expected type $t, but got $actualType", v.sourceContext)
+          case _ => ()
+        }
         curEnv = curEnv + (n -> b1.tpe)
         builder.currentSrcCtx.withValue(v.sourceContext) {
           bs1 += mkVal(n, b1.tpe, b1)
@@ -141,6 +157,12 @@ class SigmaTyper(val builder: SigmaBuilder,
       val newObj = assignType(env, obj)
       newObj.tpe match {
         case tNewObj: SProduct =>
+          if (VersionContext.current.isV3OrLaterErgoTreeVersion &&
+              tNewObj.isInstanceOf[SCollectionType[_]] && isDisabledCollectionMethod(n)) {
+            throw new MethodNotFound(
+              s"Cannot find method '$n' on receiver of type $tNewObj",
+              sel.sourceContext.toOption)
+          }
           val method = MethodsContainer.getMethod(tNewObj, n).getOrElse(
             throw new MethodNotFound(
               s"Cannot find method '$n' on receiver of type $tNewObj",
@@ -247,7 +269,12 @@ class SigmaTyper(val builder: SigmaBuilder,
       newSel.tpe match {
         case genFunTpe @ SFunc(argTypes, _, _) =>
           // If it's a function then the application has type of that function's return type.
-          val newObj = assignType(env, obj)
+          // `obj` is already typed as part of `newSel`, typing it again here would
+          // double the work for each call in a chain like `xs.filter(f).slice(0, n)`
+          val newObj = newSel match {
+            case Select(typedObj, _, _) => typedObj
+            case _ => assignType(env, obj)
+          }
           val newArgTypes = newArgs.map(_.tpe)
           unifyTypeLists(argTypes, newArgTypes) match {
             case Some(subst) =>
@@ -259,10 +286,12 @@ class SigmaTyper(val builder: SigmaBuilder,
                     || !expectedArgs.zip(newArgTypes).forall { case (ea, na) => ea == SAny || ea == na })
                     error(s"For method $n expected args: $expectedArgs; actual: $newArgTypes", sel.sourceContext)
                   val methodConcrType = method.withSType(concrFunTpe.asFunc.withReceiverType(newObj.tpe))
+                  // type parameters which are stored in MethodCall, but can be inferred from the arguments
+                  val explicitSubst = subst.filter { case (tv, _) => method.explicitTypeArgs.contains(tv) }
                   methodConcrType.irInfo.irBuilder
                     .filter(_ => lowerMethodCalls)
-                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, Map()))
-                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, Map()))
+                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, explicitSubst))
+                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, explicitSubst))
                 case _ =>
                   val newSelect = mkSelect(newObj, n, Some(concrFunTpe)).withSrcCtx(sel.sourceContext)
                   mkApply(newSelect, newArgs.toArray[SValue])
@@ -278,6 +307,10 @@ class SigmaTyper(val builder: SigmaBuilder,
       val method = SGlobalMethods.method(ident.name).get
       val srcCtx = a.sourceContext
       val newArgs = args.map(assignType(env, _))
+      val argTypes = method.stype.tDom.tail // without the `Global` receiver
+      val newArgTypes = newArgs.map(_.tpe)
+      if (newArgTypes.length != argTypes.length || unifyTypeLists(argTypes, newArgTypes).isEmpty)
+        error(s"Invalid argument type of application $a: expected $argTypes; actual: $newArgTypes", srcCtx)
       processGlobalMethod(srcCtx, method, newArgs)
 
     case app @ Apply(f, args) =>
@@ -355,6 +388,11 @@ class SigmaTyper(val builder: SigmaBuilder,
       val newObj = assignType(env, obj)
       val newArgs = args.map(assignType(env, _))
       newObj.tpe match {
+        case _: SCollectionType[a]
+            if VersionContext.current.isV3OrLaterErgoTreeVersion && isDisabledCollectionMethod(m) =>
+          throw new NonApplicableMethod(
+            s"Unknown symbol $m, which is used as operation with arguments $newObj and $newArgs",
+            mc.sourceContext.toOption)
         case tColl: SCollectionType[a] => (m, newArgs) match {
           case ("++", Seq(r)) =>
             if (r.tpe == tColl)

@@ -386,7 +386,10 @@ object AtLeast extends ValueCompanion {
     val ch = sigmas.result()
     if (curBound == 1) return COR.normalized(ch)
     if (curBound == childrenLeft) return CAND.normalized(ch)
-    CTHRESHOLD(curBound, ch)
+    val th = CTHRESHOLD(curBound, ch)
+    SigmaBoolean.checkDepth(th)
+    SigmaBoolean.checkSize(th)
+    th
   }
 }
 
@@ -638,10 +641,16 @@ case class SubstConstants[T <: SType](scriptBytes: Value[SByteArray], positions:
             throw new RuntimeException(s"Cannot evaluate substConstants($scriptBytesV, $positionsV, $newValuesV)", e)
         }
 
-      val (newBytes, nConstants) = SubstConstants.eval(
-        scriptBytes = scriptBytesV.toArray,
-        positions = positionsV.toArray,
-        newVals = typedNewVals)
+      val scriptBytesArr = scriptBytesV.toArray
+      val addFixedCostCallback = { (costInfo: OperationCostInfo[FixedCost]) =>
+        E.addCost(costInfo)
+      }
+      val addPerItemCostCallback = { (info: OperationCostInfo[PerItemCost], nItems: Int) =>
+        E.addSeqCostNoOp(info.costKind, nItems, info.opDesc)
+      }
+      val (newBytes, nConstants) = ErgoTreeSerializer.DefaultSerializer.substituteConstants(
+        scriptBytesArr, positionsV.toArray, typedNewVals,
+        Some(addFixedCostCallback), Some(addPerItemCostCallback))
 
       res = Colls.fromArray(newBytes)
       nConstants

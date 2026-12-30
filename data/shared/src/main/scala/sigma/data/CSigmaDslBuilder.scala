@@ -263,7 +263,7 @@ class CSigmaDslBuilder extends SigmaDslBuilder { dsl =>
   /** Serializes the given `value` into bytes using the default serialization format. */
   override def serialize[T](value: T)(implicit cT: RType[T]): Coll[Byte] = {
     val tpe = Evaluation.rtypeToSType(cT)
-    val w = SigmaSerializer.startWriter()
+    val w = SigmaSerializer.startWriter(sigma.util.MaxArrayLength, None, None)
     DataSerializer.serialize(value.asInstanceOf[SType#WrappedType], tpe, w)
     Colls.fromArray(w.toBytes)
   }
