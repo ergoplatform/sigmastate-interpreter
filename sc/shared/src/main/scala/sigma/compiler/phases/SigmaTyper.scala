@@ -269,7 +269,12 @@ class SigmaTyper(val builder: SigmaBuilder,
       newSel.tpe match {
         case genFunTpe @ SFunc(argTypes, _, _) =>
           // If it's a function then the application has type of that function's return type.
-          val newObj = assignType(env, obj)
+          // `obj` is already typed as part of `newSel`, typing it again here would
+          // double the work for each call in a chain like `xs.filter(f).slice(0, n)`
+          val newObj = newSel match {
+            case Select(typedObj, _, _) => typedObj
+            case _ => assignType(env, obj)
+          }
           val newArgTypes = newArgs.map(_.tpe)
           unifyTypeLists(argTypes, newArgTypes) match {
             case Some(subst) =>
@@ -281,10 +286,12 @@ class SigmaTyper(val builder: SigmaBuilder,
                     || !expectedArgs.zip(newArgTypes).forall { case (ea, na) => ea == SAny || ea == na })
                     error(s"For method $n expected args: $expectedArgs; actual: $newArgTypes", sel.sourceContext)
                   val methodConcrType = method.withSType(concrFunTpe.asFunc.withReceiverType(newObj.tpe))
+                  // type parameters which are stored in MethodCall, but can be inferred from the arguments
+                  val explicitSubst = subst.filter { case (tv, _) => method.explicitTypeArgs.contains(tv) }
                   methodConcrType.irInfo.irBuilder
                     .filter(_ => lowerMethodCalls)
-                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, Map()))
-                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, Map()))
+                    .flatMap(_.lift(builder, newObj, methodConcrType, newArgs, explicitSubst))
+                    .getOrElse(mkMethodCall(newObj, methodConcrType, newArgs, explicitSubst))
                 case _ =>
                   val newSelect = mkSelect(newObj, n, Some(concrFunTpe)).withSrcCtx(sel.sourceContext)
                   mkApply(newSelect, newArgs.toArray[SValue])
@@ -300,6 +307,10 @@ class SigmaTyper(val builder: SigmaBuilder,
       val method = SGlobalMethods.method(ident.name).get
       val srcCtx = a.sourceContext
       val newArgs = args.map(assignType(env, _))
+      val argTypes = method.stype.tDom.tail // without the `Global` receiver
+      val newArgTypes = newArgs.map(_.tpe)
+      if (newArgTypes.length != argTypes.length || unifyTypeLists(argTypes, newArgTypes).isEmpty)
+        error(s"Invalid argument type of application $a: expected $argTypes; actual: $newArgTypes", srcCtx)
       processGlobalMethod(srcCtx, method, newArgs)
 
     case app @ Apply(f, args) =>

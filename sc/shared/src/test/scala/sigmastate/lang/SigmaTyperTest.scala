@@ -141,6 +141,21 @@ class SigmaTyperTest extends AnyPropSpec
     typecheck(env, "ZKProof { sigmaProp(HEIGHT > 1000) }") shouldBe SBoolean
   }
 
+  property("arguments of global methods") {
+    typecheck(env, "xor(arr1, arr2)") shouldBe SByteArray
+    typefail(env, "xor(arr1, 1)", 1, 1)
+    typefail(env, "xor(arr1)", 1, 1)
+    typefail(env, "xor(arr1, arr2, arr1)", 1, 1)
+    typefail(env, "groupGenerator(1)", 1, 1)
+
+    runWithVersion(VersionContext.V6SoftForkVersion) {
+      typecheck(env, "encodeNbits(n1)") shouldBe SLong
+      typefail(env, "encodeNbits(1)", 1, 1)
+      typecheck(env, "decodeNbits(1L)") shouldBe SBigInt
+      typefail(env, "decodeNbits(1)", 1, 1)
+    }
+  }
+
   property("val constructs") {
     typecheck(env, "{val X = 10; X > 2}") shouldBe SBoolean
     typecheck(env, """{val X = 10; X >= X}""".stripMargin) shouldBe SBoolean
@@ -255,6 +270,28 @@ class SigmaTyperTest extends AnyPropSpec
     typecheck(env, "{ val arr = Coll(1,2,3); arr.fold(0, { (i1: Int, i2: Int) => i1 + i2 })}") shouldBe SInt
     typecheck(env, "OUTPUTS.slice(0, 10)") shouldBe ty("Coll[Box]")
     typecheck(env, "OUTPUTS.filter({ (out: Box) => out.value >= minToRaise })") shouldBe ty("Coll[Box]")
+  }
+
+  property("each call in a chain of method calls is typed once") {
+    // number of `assignType` calls necessary to type a chain of n method calls
+    def workFor(n: Int): Int = {
+      var count = 0
+      val builder = TransformingSigmaBuilder
+      val registry = new PredefinedFuncRegistry(builder)
+      val typer = new SigmaTyper(builder, registry, Map.empty, lowerMethodCalls = true) {
+        override def assignType(env: Map[String, SType], bound: SValue, expected: Option[SType]): SValue = {
+          count += 1
+          super.assignType(env, bound, expected)
+        }
+      }
+      val chain = SigmaParser("INPUTS" + ".slice(0, 1)" * n).get.value
+      val bound = new SigmaBinder(Map.empty, builder, TestnetNetworkPrefix, registry).bind(chain)
+      typer.typecheck(bound).tpe shouldBe SCollection(SBox)
+      count
+    }
+
+    val workForOneCall = workFor(2) - workFor(1)
+    workFor(10) shouldBe workFor(1) + 9 * workForOneCall
   }
 
   property("tuple constructor") {
@@ -920,6 +957,13 @@ class SigmaTyperTest extends AnyPropSpec
     // Should work in v6
     runWithVersion(VersionContext.V6SoftForkVersion) {
       typecheck(env, "Global.serialize(1L)") shouldBe SByteArray
+    }
+  }
+
+  property("Global.some infers the type parameter from its argument") {
+    runWithVersion(VersionContext.V6SoftForkVersion) {
+      typecheck(env, "Global.some(1)") shouldBe SOption(SInt)
+      typecheck(env, "Global.some(SELF.id)") shouldBe SOption(SByteArray)
     }
   }
 
