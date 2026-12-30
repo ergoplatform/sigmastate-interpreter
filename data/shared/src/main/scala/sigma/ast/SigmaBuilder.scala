@@ -6,7 +6,7 @@ import sigma.ast.Constraints._
 import sigma.ast.SCollection.{SByteArray, SIntArray}
 import sigma.ast.SOption.SIntOption
 import sigma.ast.syntax._
-import sigma.data.Nullable
+import sigma.data.{CBigInt, Nullable}
 import sigma.exceptions.ConstraintFailed
 import sigma.serialization.OpCodes
 import sigma.serialization.ValueCodes.OpCode
@@ -227,6 +227,11 @@ abstract class SigmaBuilder {
     case av: AnyValue if Environment.current.isJVM =>
       // on JVM we must use the wrapped value directly
       Platform.liftToConstant(av.value, this)
+    case n: scala.math.BigInt =>
+      // scala.math.BigInt is not a consensus type, so it is converted here, at the
+      // compiler's environment boundary, rather than in Platform.liftToConstant,
+      // which is part of consensus (see issue #574)
+      Platform.liftToConstant(CBigInt(n.bigInteger), this)
     case _ =>
       Platform.liftToConstant(obj, this)
   }

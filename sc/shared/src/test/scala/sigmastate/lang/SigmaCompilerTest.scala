@@ -11,7 +11,7 @@ import sigmastate.helpers.CompilerTestingCommons
 import sigmastate.interpreter.Interpreter.ScriptEnv
 import sigma.ast.{Apply, MethodCall, ZKProofBlock}
 import sigma.compiler.SigmaCompiler
-import sigma.exceptions.{CompilerException, GraphBuildingException, InvalidArguments, TyperException}
+import sigma.exceptions.{BinderException, CompilerException, GraphBuildingException, InvalidArguments, TyperException}
 import sigma.serialization.ValueSerializer
 import sigma.serialization.generators.ObjectGenerators
 
@@ -153,6 +153,16 @@ class SigmaCompilerTest extends CompilerTestingCommons with LangTests with Objec
       BigIntConstant(new BigInteger("326674862673836209462483453386286740270338859283019276168539876024851191344"))
     comp(""" bigInt("-10") """) shouldBe
       BigIntConstant(-10L)
+  }
+
+  property("scala.math.BigInt in environment is lifted to BigIntConstant (issue #574)") {
+    val n = new BigInteger("326674862673836209462483453386286740270338859283019276168539876024851191344")
+    comp(Map("z" -> scala.math.BigInt(n)), "z") shouldBe BigIntConstant(n)
+  }
+
+  property("unsupported value type in environment gives a clear binder error (issue #574)") {
+    val ex = the[BinderException] thrownBy comp(Map("z" -> new Object), "z")
+    ex.getMessage should include ("Variable 'z' has value of unsupported type")
   }
 
   property("fromBaseX") {

@@ -37,7 +37,18 @@ class SigmaBinder(env: ScriptEnv, builder: SigmaBuilder,
     * and infer their types. */
   private def eval(e: SValue, env: ScriptEnv): SValue = rewrite(reduce(strategy[Any]({
     case i @ Ident(n, NoType) => env.get(n) match {
-      case Some(v) => Option(liftAny(v).get.withPropagatedSrcCtx(i.sourceContext))
+      case Some(v) =>
+        val lifted = liftAny(v)
+        if (lifted.isDefined)
+          Option(lifted.get.withPropagatedSrcCtx(i.sourceContext))
+        else v match {
+          case _: SType =>
+            // template parameter declaration: the binder leaves the Ident unbound
+            // and the typer assigns the declared type (see SigmaTemplateCompiler)
+            None
+          case _ =>
+            error(s"Variable '$n' has value of unsupported type ${v.getClass.getName}: $v", i.sourceContext)
+        }
       case None => n match {
         case "HEIGHT" => Some(Height)
         case "MinerPubkey" => Some(MinerPubkey)
