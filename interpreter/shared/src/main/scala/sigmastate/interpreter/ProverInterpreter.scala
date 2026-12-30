@@ -17,6 +17,7 @@ import sigma.Coll
 import sigma.Extensions.ArrayOps
 import sigma.crypto.CryptoConstants
 import sigma.data.{CAND, COR, CTHRESHOLD, ProveDHTuple, ProveDlog, SigmaBoolean}
+import sigma.eval.StarkVerificationCapability
 import sigma.exceptions.InterpreterException
 import sigma.interpreter.CostedProverResult
 import sigma.serialization.SigSerializer
@@ -109,6 +110,25 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
     convertToUnchecked(step9)
   }
 
+  override protected def requireProverReductionCapability(
+      capability: StarkVerificationCapability): Unit = {
+    require(capability != null, "starkVerificationCapability must not be null")
+    capability match {
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"Prover reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
+  }
+
+  override def fullReduction(ergoTree: ErgoTree,
+                             ctx: CTX,
+                             env: ScriptEnv): ReductionResult = {
+    requireProverReductionCapability(ctx.starkVerificationCapability)
+    super.fullReduction(ergoTree, ctx, env)
+  }
+
   def prove(ergoTree: ErgoTree,
             context: CTX,
             message: Array[Byte],
@@ -125,6 +145,8 @@ trait ProverInterpreter extends Interpreter with ProverUtils {
             context: CTX,
             message: Array[Byte],
             hintsBag: HintsBag = HintsBag.empty): Try[CostedProverResult] = Try {
+    requireProverReductionCapability(context.starkVerificationCapability)
+
     checkSoftForkCondition(ergoTree, context) match {
       case Some(_) =>
         throw new InterpreterException(

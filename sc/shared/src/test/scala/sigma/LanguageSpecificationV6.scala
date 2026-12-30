@@ -1442,10 +1442,12 @@ class LanguageSpecificationV6 extends LanguageSpecificationBase { suite =>
       constants = Vector(TrueSigmaProp),
       ConstantPlaceholder(0, SSigmaProp))
 
-    // tree with one segregated constant and max supported version
+    // Tree with one segregated constant at the version whose substConstants
+    // semantics this fixture isolates. A later unrelated language version must
+    // not silently retarget this historical v6 vector.
     val t2 = ErgoTree(
       header = ErgoTree.setConstantSegregation(
-        ErgoTree.headerWithVersion(ZeroHeader, VersionContext.MaxSupportedScriptVersion)
+        ErgoTree.headerWithVersion(ZeroHeader, VersionContext.V6SoftForkVersion)
       ),
       Vector(TrueSigmaProp),
       ConstantPlaceholder(0, SSigmaProp))

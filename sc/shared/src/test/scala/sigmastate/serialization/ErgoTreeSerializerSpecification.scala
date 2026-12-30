@@ -354,18 +354,19 @@ class ErgoTreeSerializerSpecification extends SerializationSpecification
 
   property("invalid register type restores reader's positionLimit") {
     val tree = mkTestErgoTree(EQ(Plus(10, 20), IntConstant(30)).toSigmaProp)
+    val parseVersion = math.max(VersionContext.V6SoftForkVersion, tree.version).toByte
     val writer = SigmaSerializer.startWriter()
     writer.putULong(1000000000L)
     writer.putBytes(DefaultSerializer.serializeErgoTree(tree))
     writer.putUInt(1)
     writer.putUByte(0)
     writer.putUByte(1)
-    VersionContext.withVersions(3, 3) {
+    VersionContext.withVersions(parseVersion, parseVersion) {
       writer.putValue(UnsignedBigIntConstant(new BigInteger("2")))
     }
     val r = SigmaSerializer.startReader(writer.toBytes)
     val previousLimit = r.positionLimit
-    VersionContext.withVersions(3, 3) {
+    VersionContext.withVersions(parseVersion, parseVersion) {
       assertExceptionThrown(
         ErgoBoxCandidate.serializer.parse(r),
         {

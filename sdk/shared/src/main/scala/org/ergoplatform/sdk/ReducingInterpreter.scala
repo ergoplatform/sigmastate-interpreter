@@ -8,6 +8,7 @@ import org.ergoplatform.validation.ValidationRules
 import org.ergoplatform.{ErgoLikeContext, ErgoLikeInterpreter}
 import sigma.ast.ErgoTree
 import sigma.data.AvlTreeData
+import sigma.eval.StarkVerificationCapability
 import sigma.exceptions.CostLimitException
 import sigma.util.Extensions.LongOps
 import sigmastate.eval.addCostChecked
@@ -19,9 +20,37 @@ import java.util.{Objects, List => JList}
 import scala.collection.mutable
 
 /** Interpreter that can reduce transactions with given chain parameters. */
-class ReducingInterpreter(params: BlockchainParameters) extends ErgoLikeInterpreter {
+class ReducingInterpreter(
+    params: BlockchainParameters,
+    val starkVerificationCapability: StarkVerificationCapability
+) extends ErgoLikeInterpreter {
+  /** Binary-compatible pre-EIP-0045 constructor. Defaults to fail-closed `Unavailable`. */
+  def this(params: BlockchainParameters) =
+    this(params, StarkVerificationCapability.Unavailable)
+
+  override protected def requireProverReductionCapability(
+      capability: StarkVerificationCapability): Unit = {
+    require(capability != null, "starkVerificationCapability must not be null")
+    capability match {
+      case s: StarkVerificationCapability.Snapshot =>
+        require(
+          s.validationPurpose == StarkVerificationCapability.ProverReduction,
+          s"SDK reduction requires a ProverReduction snapshot, got ${s.validationPurpose}")
+      case _ => ()
+    }
+  }
+
+  requireProverReductionCapability(starkVerificationCapability)
+
   override type CTX = ErgoLikeContext
   import org.ergoplatform.sdk.SdkIsos._
+
+  override def fullReduction(ergoTree: ErgoTree,
+                             ctx: CTX,
+                             env: ScriptEnv): Interpreter.ReductionResult = {
+    requireProverReductionCapability(ctx.starkVerificationCapability)
+    super.fullReduction(ergoTree, ctx, env)
+  }
 
   /** Reduces the given ErgoTree in the given context to the sigma proposition.
     *
@@ -143,7 +172,8 @@ class ReducingInterpreter(params: BlockchainParameters) extends ErgoLikeInterpre
         ValidationRules.currentSettings,
         costLimit = maxCost,
         initCost = currentCost,
-        activatedScriptVersion = (params.blockVersion - 1).toByte
+        activatedScriptVersion = (params.blockVersion - 1).toByte,
+        starkVerificationCapability = starkVerificationCapability
       )
 
       val reducedInput = reduce(Interpreter.emptyEnv, inputBox.box.ergoTree, context)
